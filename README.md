@@ -131,6 +131,20 @@ Choose **File → Settings → Show logs** to compile the document and inspect e
 
 Choose **File → Export accessible HTML** to download a standalone reading copy with heading links, selectable code and native MathML. Spreadsheet cells become table cells, footnote links lead to endnotes with return links, and custom LaTeX stays visible as source. Imported images travel with the file. Remote image URLs become links and unresolved file paths are shown as text, so opening the export makes no network requests.
 
+## Share a document or project
+
+Choose **Share document** in the editor or **Share project** in Project mode. Enter the URL of a sharing service you trust. **Create snapshot** publishes an immutable copy. **Create live room** publishes an editable copy. Send the resulting link to your reviewers and open the same link yourself to co-edit. Joining a room keeps each participant’s private draft separate. Source edits sync across browsers, including after a temporary disconnect. Undo applies to your own edits in the current file. Use **Download project** to save the shared files and assets as a ZIP.
+
+The optional relay runs on Node.js 22.13 or later. To use it with the local Vite editor, start the editor and run this in a second terminal:
+
+```sh
+TEXURE_SHARE_ORIGIN=http://localhost:5173 npm run share:serve
+```
+
+Enter `http://127.0.0.1:8787` as the sharing service URL. For cross-device access, run the relay behind an HTTPS reverse proxy, set `TEXURE_SHARE_ORIGIN` to the editor’s exact origin, and use the proxy’s HTTPS URL. Set `TEXURE_SHARE_DIR` to a persistent directory (default `~/.texure/share`). `TEXURE_SHARE_PORT` overrides the loopback port. `VITE_SHARE_SERVICE_URL` optionally pre-fills the dialog at build time.
+
+The service stores source and assets in SQLite. Anyone holding a link can read its contents, and a room link also grants edit access. Use a trusted host and restrict access to the service when sharing private documents. The relay accepts up to 512 shares, with an 8 MiB limit per share. Back up the SQLite database using a consistent SQLite backup. GitHub Pages hosts the editor frontend. Sharing across devices requires a running relay reachable by each participant.
+
 ## Optional development proxy
 
 To enable the RTeX fallback for Remote Server mode, start the development server with `VITE_ENABLE_RTEX` set in the environment:

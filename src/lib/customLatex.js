@@ -96,6 +96,25 @@ function literalEnd(source, from, environment) {
   return at < 0 ? source.length : at + closing.length;
 }
 
+// Resolve only file arguments. Examples in comments and literal environments stay untouched.
+export function* embeddedImageReferences(source) {
+  const tokens = new RegExp(syntax);
+  for (let token; (token = tokens.exec(source));) {
+    const [, boundary, environment, , , command] = token;
+    if (boundary === 'begin' && literalEnvironments.has(environment)) {
+      tokens.lastIndex = literalEnd(source, tokens.lastIndex, environment);
+    } else if (command === 'includegraphics') {
+      let open = nextArgument(source, tokens.lastIndex);
+      if (source[open] === '[') open = nextArgument(source, argumentEnd(source, open));
+      if (source[open] !== '{') continue;
+      const end = argumentEnd(source, open);
+      const id = /^texure-image:([\w-]+)$/.exec(source.slice(open + 1, end - 1))?.[1];
+      if (id && source[end - 1] === '}') yield { start: open + 1, end: end - 1, id };
+      tokens.lastIndex = end;
+    }
+  }
+}
+
 function environmentEnd(source, from, environment) {
   const tokens = new RegExp(syntax);
   tokens.lastIndex = from;
