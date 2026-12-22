@@ -3035,6 +3035,12 @@ function Editor({ initialWorkspace }) {
                     onSelect: openFile,
                   },
                   {
+                    key: 'project',
+                    label: 'Project mode',
+                    subtle: 'Open the project workspace in a new tab',
+                    onSelect: () => window.open('?mode=project', '_blank', 'noopener'),
+                  },
+                  {
                     key: 'save',
                     label: saving ? 'Saving…' : 'Save',
                     subtle: activeFileHandle ? (activeFilePath ? `Save ${activeFilePath}` : 'Save current file') : 'Download as .tex',

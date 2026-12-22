@@ -79,8 +79,9 @@ function offsetAtPoint(input, mirror, x, y) {
   }
 }
 
-export default function LatexSourceEditor({ value, onChange, toolsOpen, onCloseTools, navigate, selectionRequest, onNavigated, diagnostics }) {
-  const inputRef = useRef(null);
+export default function LatexSourceEditor({ value, onChange, toolsOpen, onCloseTools, navigate, selectionRequest, onNavigated, diagnostics, inputRef: externalRef }) {
+  const localRef = useRef(null);
+  const inputRef = externalRef || localRef;
   const highlightRef = useRef(null);
   const pendingValue = useRef(null);
   const navigationScroll = useRef(null);
