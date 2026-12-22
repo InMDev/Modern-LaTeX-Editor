@@ -104,3 +104,26 @@ it('seeded coordinate edits match an independent source oracle and preserve unto
     if (model) expect(tikzViewBox(model).every(Number.isFinite)).toBe(true);
   }), { seed: 9216, numRuns: 200 });
 });
+
+it('exhausts node moves and deletions over every simple graph of three named nodes', () => {
+  const names = ['a', 'b', 'c'];
+  const pairs = [[0, 1], [0, 2], [1, 2]];
+  for (let mask = 0; mask < 8; mask++) {
+    const edges = pairs.filter((_, bit) => mask & (1 << bit));
+    const graph = [
+      ...names.map((name, i) => '\\node (' + name + ') at (' + i + ',0) {' + name + '};'),
+      ...edges.map(([a, b]) => '\\draw (' + names[a] + ') edge (' + names[b] + ');'),
+    ];
+    const start = parseTikz(wrap(graph.join('\r\n')));
+    for (const [index, name] of names.entries()) {
+      for (const dx of [-1, 0, 1]) {
+        const moved = parseTikz(changeTikz(start, index, 'move', dx, 0));
+        expect([...moved.nodes.values()].map(n => n.a.x.value)).toEqual(names.map((_, i) => i + (i === index ? dx : 0)));
+        const next = parseTikz(changeTikz(moved, index, 'delete'));
+        expect([...next.nodes.keys()]).toEqual(names.filter(other => other !== name));
+        const expected = edges.filter(pair => !pair.includes(index)).map(pair => pair.map(i => names[i]));
+        expect(next.elements.filter(el => el.kind === 'line').map(el => [el.a.node.name, el.b.node.name])).toEqual(expected);
+      }
+    }
+  }
+});
