@@ -59,7 +59,7 @@ export default function CompilerSettingsDialog({
                   <div>
                     <span className="font-medium text-slate-800">In-Browser WASM (Experimental)</span>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Compiles with pdfLaTeX (BusyTeX, TeX Live recommended) in a Web Worker; the browser compiler does not send your source to a compilation service. The first compile downloads about {BROWSER_COMPILER_FIRST_LOAD_MB} MB, which the browser then caches. Nothing is downloaded until you export, preview or choose Show logs. BibTeX, Biber and packages outside TeX Live recommended are not available.{' '}
+                      Compiles with pdfLaTeX (BusyTeX, TeX Live recommended and siunitx) in a Web Worker; the browser compiler does not send your source to a compilation service. The first compile downloads about {BROWSER_COMPILER_FIRST_LOAD_MB} MB, which the browser then caches. Nothing is downloaded until you export, preview or choose Show logs. Available packages come from the bundled distribution. BibTeX and Biber are unavailable.{' '}
                       <a href={COMPILER_NOTICE_URL} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Licenses and source</a>
                     </p>
                   </div>

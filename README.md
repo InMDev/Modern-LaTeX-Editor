@@ -52,6 +52,12 @@ Browser storage can be cleared, denied, or evicted, so download important work a
 
 Select a phrase or place the caret in the visual editor, then choose **Insert → Footnote**. The marker follows the selection. Click the numbered marker, or focus it and press Enter, to edit the note. Moving the paragraph carries the note with it. In ordinary article text, automatic markers follow their document order and a numeric optional argument keeps its explicit number. Notes with LaTeX formatting open as source, and PDF export uses the native LaTeX footnote.
 
+## Scientific quantities with siunitx
+
+Add `\usepackage{siunitx}` to the preamble. The visual editor renders `\SI{5}{\meter}` as 5 m and `\num{42}` as 42. Click a rendered quantity to edit its LaTeX. Text and equations support `\num`, `\SI`, `\qty`, `\si` and `\unit` with decimal or scientific notation, SI prefixes, compound units and powers. For example, `\qty{9.81}{\metre\per\second\squared}` displays 9.81 m s⁻². The saved `.tex` retains the original commands.
+
+The visual preview uses the package defaults. Commands with options, custom units, lists, ranges or uncertainties appear as editable LaTeX. Package options, `\sisetup` and custom unit declarations also switch quantities to source display. Browser PDF export uses the bundled siunitx 3.6.8 package, including its rounding, locale and table formatting. The browser tests cover quantities in text and math, a neighboring edit, saving the source and a PDF with native rounding. Run `npm run test:e2e -- siunitx.e2e.js` to repeat them.
+
 ## Export a PDF
 
 Open the File menu and choose Export PDF. By default, BusyTeX runs pdfLaTeX in a browser worker and does not send your LaTeX source to a compiler service. If you saved a different compiler choice, open Settings in the File menu and select In-Browser WASM.

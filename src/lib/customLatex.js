@@ -114,14 +114,17 @@ function environmentEnd(source, from, environment) {
 
 // Ordinary LaTeX control words with braced/optional arguments and named environments.
 // An unfinished group/environment remains a single editable source region up to the end of the body.
-export function* customLatexRanges(source) {
+export function* customLatexRanges(source, includeMath = false) {
   const tokens = new RegExp(syntax);
   let mathClose = '';
   let mathStart = 0;
   for (let tag; (tag = tokens.exec(source));) {
     const [raw, boundary, environment, verbDelimiter, , command, star] = tag;
     if (mathClose) {
-      if (raw === mathClose) mathClose = '';
+      if (raw === mathClose) {
+        if (includeMath) yield [mathStart, tokens.lastIndex, raw !== '$', 'math'];
+        mathClose = '';
+      }
       continue;
     }
     if (raw === '$' || raw === '$$' || raw === '\\[') {
@@ -130,12 +133,13 @@ export function* customLatexRanges(source) {
       continue;
     }
     if (raw === '\\(') {
-      // This delimiter is valid TeX, but the visual math renderer only supports dollar/\\[ delimiters.
+      let closed = false;
       for (let token; (token = tokens.exec(source));) {
-        if (token[0] === '\\)') break;
+        if (token[0] === '\\)') { closed = true; break; }
       }
       tokens.lastIndex ||= source.length;
-      yield [tag.index, tokens.lastIndex, false];
+      if (closed && includeMath) yield [tag.index, tokens.lastIndex, false, 'math'];
+      else yield [tag.index, tokens.lastIndex, false];
       continue;
     }
     if (environment) {
@@ -188,10 +192,10 @@ export function* customLatexRanges(source) {
   if (mathClose) yield [mathStart, source.length, false];
 }
 
-export function mapCustomLatex(source, prose, custom) {
+export function mapCustomLatex(source, prose, custom, includeMath = false) {
   let output = '';
   let offset = 0;
-  for (const [start, end, block, kind] of customLatexRanges(source)) {
+  for (const [start, end, block, kind] of customLatexRanges(source, includeMath)) {
     output += prose(source.slice(offset, start)) + custom(source.slice(start, end), block, kind);
     offset = end;
   }

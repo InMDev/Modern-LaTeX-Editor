@@ -26,3 +26,10 @@ Release archive SHA-256:
 
 The AGPL-3.0 license text is provided as BUSYTEX-LICENSE.txt.
 This software is provided without warranty, to the extent permitted by law.
+
+The browser compiler also includes Joseph Wright's unmodified siunitx
+runtime 3.6.8 (TeX Live revision 81391), distributed under LPPL 1.3c.
+Runtime archive SHA-256: 6c4262d2c3f6c60f125fb7a56a1ad78ed5d2e9d3be7539ff8a97507b7d29172a
+https://mirrors.ctan.org/systems/texlive/tlnet/archive/siunitx.tar.xz
+https://github.com/josephwright/siunitx/tree/v3.6.8
+https://www.latex-project.org/lppl/lppl-1-3c/

@@ -36,6 +36,24 @@ async function valid(dir) {
     return true;
   } catch { return false; }
 }
+// BusyTeX accepts project files alongside main.tex. Keep the unmodified package available offline.
+async function prepareSiunitx() {
+  const archive = path.join(__dirname, 'siunitx-3.6.8.tar.xz');
+  if (await hash(archive) !== '6c4262d2c3f6c60f125fb7a56a1ad78ed5d2e9d3be7539ff8a97507b7d29172a') {
+    throw new Error('Bundled siunitx archive checksum mismatch.');
+  }
+  const names = ['siunitx.sty', 'siunitx-v2.sty', 'siunitx-abbreviations.cfg', 'siunitx-binary.cfg', 'siunitx-version-1.cfg'];
+  const runtime = names.map(name => {
+    const entry = spawnSync('tar', ['-xOf', archive, `tex/latex/siunitx/${name}`], { encoding: 'utf8' });
+    if (entry.error || entry.status !== 0) throw new Error(`Could not extract ${name} from the siunitx archive.`);
+    return { path: name, content: entry.stdout };
+  });
+  await fsp.mkdir(target, { recursive: true });
+  const bundle = path.join(target, 'siunitx-3.6.8.json');
+  const staging = bundle + '.' + process.pid;
+  await fsp.writeFile(staging, JSON.stringify(runtime));
+  await fsp.rename(staging, bundle);
+}
 async function removeObsoleteBasicAssets() {
   for (const name of ['texlive-basic.data', 'texlive-basic.js']) {
     await fsp.unlink(path.join(target, name)).catch((error) => {
@@ -44,6 +62,7 @@ async function removeObsoleteBasicAssets() {
   }
 }
 async function main() {
+  await prepareSiunitx();
   if (await valid(target)) {
     await removeObsoleteBasicAssets();
     console.log('Pinned browser compiler assets are ready.');
