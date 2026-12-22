@@ -6,6 +6,7 @@ import { addFiles, deleteFile, importFolder, isTexFile, moveFile, readProjectFil
 import { projectZip } from './projectZip';
 import { useProject } from './useProject';
 import ProjectTree from './ProjectTree';
+import BibliographyControls from '../bibliography/BibliographyControls';
 
 const button = 'rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 const field = 'w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-sm';
@@ -95,6 +96,7 @@ export default function ProjectEditor() {
           markExported(project);
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         })}>Export project</button>
+        <BibliographyControls project={project} applyProject={applyProject} sourceRef={sourceRef} onSelectRange={setSelectionRequest} />
         <button className={button} disabled={!project.rootPath || compiling} onClick={compile}>Preview PDF</button>
         {preview?.url && <a className={button} href={preview.url} download={project.rootPath.split('/').pop().replace(/\.tex$/i, '.pdf')}>Download PDF</a>}
         <a className="px-2 text-sm text-blue-700 underline" href={location.pathname}>Single document</a>

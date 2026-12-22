@@ -1,3 +1,4 @@
+import { bibliographyBackend } from '../features/bibliography/library';
 import { projectBuild } from '../features/projects/projectBuild';
 
 const ENGINE_MODE = 'combined';
@@ -178,6 +179,7 @@ export function createBrowserCompiler({
           if (!files.some(input => input.path === path)) files.push({ ...file, path });
         }
       }
+      const bibtex = bibliographyBackend(files, mainPath);
       let timer = null;
       let detach = () => {};
       try {
@@ -192,9 +194,8 @@ export function createBrowserCompiler({
             () => fatal(`BrowserCompiler timed out after ${Math.round(compileTimeoutMs / 1000)}s; the worker was reset.`, 'compile-timeout'),
             compileTimeoutMs,
           );
-          // Auxiliary tools remain opt-in.
           active
-            .compile(files, mainPath, false, false, false, null, 'silent', DRIVER)
+            .compile(files, mainPath, bibtex, false, false, null, 'silent', DRIVER)
             .then(resolve, (e) => {
               resetIfCurrent();
               reject(new BrowserCompileError(`BrowserCompiler error: ${e?.message || e}`, { log: printLog(), reason: 'worker' }));

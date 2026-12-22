@@ -103,11 +103,19 @@ Add `\usepackage{siunitx}` to the preamble. The visual editor renders `\SI{5}{\m
 
 The visual preview uses the package defaults. Commands with options, custom units, lists, ranges or uncertainties appear as editable LaTeX. Package options, `\sisetup` and custom unit declarations also switch quantities to source display. Browser PDF export uses the bundled siunitx 3.6.8 package, including its rounding, locale and table formatting. The browser tests cover quantities in text and math, a neighboring edit, saving the source and a PDF with native rounding. Run `npm run test:e2e -- siunitx.e2e.js` to repeat them.
 
+## Manage a bibliography
+
+Open **File → Project bibliography** to manage the project workspace's references. With a project open, place the caret in a TeX file and choose **Bibliography**. Find an entry by key, title or author and choose **Cite** to insert `\cite{key}`. Citations typed in TeX appear in the library with their usage counts. Choose **Add missing entry** to supply a record for an unresolved key.
+
+**Add entry**, **Edit** and **Delete** operate on the selected record. Renaming a citation key in the form also updates its citations across project TeX files. **Import .bib** appends a validated UTF-8 BibTeX or BibLaTeX database to the selected file. **Export .bib** downloads that file. Edit additional fields, macros or comments directly in its project source.
+
+The picker connects the database to the root document and uses `plain` for new BibTeX bibliographies. Existing styles and BibLaTeX resource declarations are preserved. **Preview PDF** runs native BibTeX with pdfLaTeX for BibTeX projects. For documents that use Biber, export the project and compile with Biber locally.
+
 ## Export a PDF
 
 Open the File menu and choose Export PDF. By default, BusyTeX runs pdfLaTeX in a browser worker and does not send your LaTeX source to a compiler service. If you saved a different compiler choice, open Settings in the File menu and select In-Browser WASM.
 
-The first export downloads about 227 MiB of compiler files and TeX Live Recommended data. The browser compiler disables shell escape and does not run BibTeX or Biber. To compile multiple files and images, open their folder in Project mode. If LaTeX reports a missing package or another error, choose **File → Settings → Show logs**.
+The first export downloads about 227 MiB of compiler files and TeX Live Recommended data. The browser compiler disables shell escape. Project mode passes project files to the compiler and runs BibTeX when the document requests a bibliography. Single-document export compiles the current TeX source. If LaTeX reports a missing package or another error, choose **File → Settings → Show logs**.
 
 The [bundled local compiler helper](scripts/local-compiler.js) listens on all interfaces, accepts requests without authentication, and runs TeX without a sandbox. Do not start it until you restrict access and sandbox it. BusyTeX does not need it.
 
