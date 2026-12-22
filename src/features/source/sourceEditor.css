@@ -1,0 +1,70 @@
+.source-editor {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #0f172a;
+  color: #cbd5e1;
+}
+
+/* Share all text metrics and gutter space so the highlight matches the caret. */
+.source-editor__highlight,
+.source-editor__input {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  padding: 1rem;
+  font: 0.875rem/1.625 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-ligatures: none;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  /* Reserve the same space in both layers, even with classic scrollbars. */
+  overflow: hidden scroll;
+}
+
+.source-editor__highlight {
+  pointer-events: none;
+  user-select: none;
+}
+
+.source-editor__input {
+  resize: none;
+  background: transparent;
+  color: transparent;
+  caret-color: #f1f5f9;
+}
+
+.source-editor__input:focus-visible {
+  outline: 1px solid #7dd3fc;
+  outline-offset: -1px;
+}
+
+.source-editor__input::selection {
+  background: rgb(56 189 248 / 28%);
+  color: transparent;
+}
+
+.source-token--command { color: #93c5fd; }
+.source-token--environment { color: #c4b5fd; }
+.source-token--comment { color: #8fc7a5; }
+.source-token--math { color: #fcd68c; }
+.source-token--literal { color: #f2b8c6; }
+.source-token--punctuation { color: #a9b9cf; }
+
+@media (forced-colors: active) {
+  .source-editor__highlight { display: none; }
+  .source-editor__input {
+    background: Canvas;
+    color: CanvasText;
+    caret-color: CanvasText;
+  }
+  .source-editor__input:focus-visible { outline-color: Highlight; }
+  .source-editor__input::selection {
+    background: Highlight;
+    color: HighlightText;
+  }
+}

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import fc from 'fast-check';
 import { readFile, writeFile } from 'node:fs/promises';
 import { inspectPdf } from '../../support/pdf.js';
 
@@ -84,6 +85,108 @@ test('source and visual edits stay synchronized across views', async ({ page }, 
   });
 });
 
+test('source syntax colors stay aligned while editing and scrolling', async ({ page }, testInfo) => {
+  const source = page.getByRole('textbox', { name: 'LaTeX source' });
+  const highlight = page.locator('.source-editor__highlight');
+  const sample = String.raw`\documentclass{article}
+\begin{document}
+\section{Source colors} % notes: \notACommand
+Text with $a+b$ and \verb|<example>|.
+\end{document}`;
+
+  await test.step('Edit real LaTeX and inspect the highlighted source', async () => {
+    await source.fill(sample);
+    await expect(highlight.locator('.source-token--command').filter({ hasText: /^\\section$/ })).toHaveCSS('color', 'rgb(147, 197, 253)');
+    await expect(highlight.locator('.source-token--environment').first()).toHaveText('document');
+    await expect(highlight.locator('.source-token--comment')).toHaveText('% notes: \\notACommand');
+    await expect(highlight.locator('.source-token--math')).toHaveText('$a+b$');
+    await expect(highlight.locator('.source-token--literal')).toHaveText('\\verb|<example>|');
+    await expect(highlight.locator('example')).toHaveCount(0);
+    await expect(source).toHaveValue(sample);
+    await page.screenshot({ path: testInfo.outputPath('source-colors.png'), fullPage: true });
+  });
+
+  await test.step('Scroll wrapped lines with the keyboard and try forced colors', async () => {
+    await page.setViewportSize({ width: 760, height: 600 });
+    const longSource = Array.from({ length: 50 }, () => '\t\\textbf{' + 'wrapped text '.repeat(10) + '} ' + 'x'.repeat(100)).join('\n');
+    await source.fill(longSource + '\n');
+    await source.press('ControlOrMeta+End');
+    await source.pressSequentially('Last line');
+    await expect(source).toHaveValue(longSource + '\nLast line');
+    await expect.poll(() => source.evaluate((input) => {
+      const painted = input.previousElementSibling;
+      return input.scrollTop > 0 && painted.scrollTop === input.scrollTop && painted.scrollHeight === input.scrollHeight;
+    })).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath('source-scrolled.png'), fullPage: true });
+    await source.press('Shift+Tab');
+    await expect(highlight).not.toBeFocused();
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect(highlight).toBeHidden();
+    await expect(source).not.toHaveCSS('color', 'rgba(0, 0, 0, 0)');
+  });
+});
+
+test('source syntax colors match the textarea for generated documents', async ({ page }, testInfo) => {
+  await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+  const input = page.getByRole('textbox', { name: 'LaTeX source' });
+  const highlight = page.locator('.source-editor__highlight');
+  const cases = fc.record({
+    width: fc.integer({ min: 420, max: 1050 }),
+    endings: fc.array(fc.constantFrom('\n', '\r\n', '\r'), { minLength: 3, maxLength: 6 }),
+    lines: fc.array(fc.constantFrom(
+      '\t\\textbf{Wrapped words in the left pane.} '.repeat(5),
+      '日本語 café 🧪 '.repeat(8),
+      String.raw`$x$ and $\alpha$ or \[z\] % escaped \$`,
+      'A'.repeat(150) + '\t end  ',
+      '',
+    ), { minLength: 25, maxLength: 32 }),
+  });
+  const generated = fc.sample(cases, { seed: 20261221, numRuns: 12 });
+  await page.addStyleTag({ content: '.source-editor *::-webkit-scrollbar { width: 16px; }' });
+
+  for (const [index, { width, endings, lines }] of generated.entries()) {
+    await test.step(`Open generated document ${index + 1} of ${generated.length}`, async () => {
+      await page.setViewportSize({ width, height: 600 });
+      const markedLines = ['\\section{Fuzz sample}', '\\' + 'a'.repeat(150), '$' + 'x'.repeat(150) + '$', ...lines, '\\textbf{End marker}'];
+      const raw = markedLines.map((line, i) => line + endings[i % endings.length]).join('');
+      const visible = raw.replace(/\r\n?/g, '\n');
+      await page.getByRole('button', { name: 'File menu' }).click();
+      const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        page.getByRole('menuitem', { name: /^Open/ }).click(),
+      ]);
+      await chooser.setFiles({ name: 'generated.tex', mimeType: 'text/plain', buffer: Buffer.from(raw) });
+      await expect(input).toHaveValue(visible);
+      const readLayers = () => input.evaluate((field) => {
+        const mirror = field.previousElementSibling;
+        return {
+          sameText: mirror.textContent === field.value + (field.value.endsWith('\n') ? '\u200b' : ''),
+          viewportWidthDelta: mirror.clientWidth - field.clientWidth,
+          contentHeightDelta: mirror.scrollHeight - field.scrollHeight,
+          scrollDelta: mirror.scrollTop - field.scrollTop,
+        };
+      });
+      const match = { sameText: true, viewportWidthDelta: 0, contentHeightDelta: 0, scrollDelta: 0 };
+      await expect.poll(readLayers).toEqual(match);
+      if (index === 0) {
+        await page.getByRole('button', { name: 'File menu' }).click();
+        const [download] = await Promise.all([
+          page.waitForEvent('download'),
+          page.getByRole('menuitem', { name: /^Save\b/ }).click(),
+        ]);
+        expect(await readFile(await download.path(), 'utf8')).toBe(raw);
+      }
+      await input.press('ControlOrMeta+End');
+      await input.pressSequentially('End');
+      await expect(input).toHaveValue(visible + 'End');
+      await expect.poll(readLayers).toEqual(match);
+      await expect.poll(() => input.evaluate((field) => field.scrollTop)).toBeGreaterThan(0);
+      await expect(highlight.locator('.source-token--command').filter({ hasText: /^\\section$/ })).toHaveCount(1);
+    });
+  }
+  await page.screenshot({ path: testInfo.outputPath('generated-source.png'), fullPage: true });
+});
+
 test('Save downloads the edited source', async ({ page }, testInfo) => {
   const source = page.locator('textarea[spellcheck="false"]');
   await source.fill(documentText);
@@ -155,7 +258,8 @@ test('local dev exports a real PDF with default settings and no compiler service
     alertEvent.then((dialog) => ({ alert: dialog.message() })),
   ]);
   if (outcome.alert) {
-    const log = await page.locator('pre').filter({ visible: true }).innerText();
+    const dialog = page.locator('div.fixed').filter({ has: page.getByText('LaTeX Compiler Log', { exact: true }) });
+    const log = await dialog.locator('pre').innerText();
     await testInfo.attach('compiler-log', { body: log, contentType: 'text/plain' });
     throw new Error(`${outcome.alert}\n${log}\nBlocked requests: ${blocked.map((url) => new URL(url).pathname).join(', ')}`);
   }

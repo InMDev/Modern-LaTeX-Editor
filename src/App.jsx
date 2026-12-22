@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import RibbonToolbar from './features/Toolbar/RibbonToolbar';
 import DropdownMenu from './features/Toolbar/DropdownMenu';
+import LatexSourceEditor from './features/source/LatexSourceEditor';
 import {
   escapeLatex,
   unescapeLatex,
@@ -2602,14 +2603,12 @@ export default function LiveLatexEditor() {
             <div className="flex items-center justify-between px-4 py-1.5 bg-slate-800 border-b border-slate-700 text-slate-400 text-[10px] uppercase tracking-wider font-semibold">
               <span className="flex items-center gap-2"><Code size={12}/> Source</span>
             </div>
-            <textarea
-              className="flex-1 w-full h-full p-4 font-mono text-sm bg-slate-900 text-slate-300 resize-none focus:outline-none leading-relaxed"
+            <LatexSourceEditor
               value={latexCode}
               onChange={(e) => {
                 lastSource.current = 'latex'; // Mark source
                 setLatexCode(e.target.value);
               }}
-              spellCheck="false"
             />
           </div>
         )}
