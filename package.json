@@ -37,7 +37,7 @@
     "postcss": "^8.5.23",
     "tailwindcss": "^3.4.1",
     "vite": "^7.3.8",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "@tailwindcss/typography": {
