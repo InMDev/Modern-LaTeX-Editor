@@ -12,7 +12,7 @@ const localSource = p => p.getByRole('textbox', { name: 'LaTeX source' });
 const sharedSource = p => p.getByRole('textbox', { name: 'Shared source' });
 const status = (p, text) => p.getByRole('status').filter({ hasText: text });
 
-async function withService(baseURL, run) {
+export async function withService(baseURL, run) {
   const directory = await mkdtemp(join(tmpdir(), 'texure-sharing-e2e-'));
   const service = createShareServer({ directory, origin: new URL(baseURL).origin });
   try {
@@ -29,7 +29,7 @@ async function withService(baseURL, run) {
 }
 
 // Every participant can reach only this test's app subpath and its disposable loopback relay.
-async function observe(page, context, baseURL, service) {
+export async function observe(page, context, baseURL, service) {
   const blocked = await blockExternalRequests(page, context, baseURL, new URL(baseURL).pathname);
   const network = { calls: [], blocked, relayOffline: false };
   await context.route(service + '/**', route => {
@@ -39,7 +39,7 @@ async function observe(page, context, baseURL, service) {
   return network;
 }
 
-async function share(page, trigger, action, service, { calls, blocked }, baseURL) {
+export async function share(page, trigger, action, service, { calls, blocked }, baseURL) {
   await page.getByRole('button', { name: trigger, exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Share project' });
   await dialog.getByRole('textbox', { name: 'Sharing service URL' }).fill(service);
@@ -55,7 +55,7 @@ async function share(page, trigger, action, service, { calls, blocked }, baseURL
   return link.href;
 }
 
-async function enter(page, link, action, { calls, blocked }) {
+export async function enter(page, link, action, { calls, blocked }) {
   const previous = calls.length;
   await page.goto(link);
   const consent = page.getByRole('button', { name: action });
