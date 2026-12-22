@@ -24,6 +24,7 @@ import {
   summarizeLatexLog,
   compileWithWasmLatex,
 } from './lib/latex';
+import { accessibleHtml } from './lib/accessibleHtml';
 import { compileLatexInBrowser } from './lib/browserCompiler';
 import { sanitizeEditorHtml, maybeSanitizeEditorHtml } from './lib/sanitize';
 import { putImageFile, getImageRecord } from './lib/idb';
@@ -183,12 +184,12 @@ function Editor({ initialWorkspace }) {
     }
   };
 
-  const downloadDocument = (doc) => {
-    const blob = new Blob([doc.source], { type: 'text/plain;charset=utf-8' });
+  const downloadDocument = (doc, extension = 'tex', mime = 'text/plain') => {
+    const blob = new Blob([doc.source], { type: mime + ';charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = downloadName(doc.name, 'tex');
+    link.download = downloadName(doc.name, extension);
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -2787,6 +2788,20 @@ function Editor({ initialWorkspace }) {
                     icon: Download,
                     disabled: exporting,
                     onSelect: exportAsPDF,
+                  },
+                  {
+                    key: 'export-html',
+                    label: 'Export accessible HTML',
+                    icon: Download,
+                    disabled: documentBusy,
+                    onSelect: () => runDocumentAction(async () => {
+                      try {
+                        const source = await accessibleHtml(latexCodeRef.current, docName);
+                        downloadDocument({ name: docName, source }, 'html', 'text/html');
+                      } catch (error) {
+                        alert('HTML export failed. ' + error.message);
+                      }
+                    }),
                   },
                   {
                     key: 'settings',

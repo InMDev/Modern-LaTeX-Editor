@@ -46,6 +46,10 @@ The [bundled local compiler helper](scripts/local-compiler.js) listens on all in
   <img src="docs/screenshots/demo2.png" alt="Texure toolbar and visual editor" width="800" />
 </p>
 
+## Export accessible HTML
+
+Choose **File → Export accessible HTML** to download a standalone reading copy with heading links, selectable code and native MathML. Imported images travel with the file. Remote image URLs become links and unresolved file paths are shown as text, so opening the export makes no network requests.
+
 ## Optional development proxy
 
 To enable the RTeX fallback for Remote Server mode, start the development server with `VITE_ENABLE_RTEX` set in the environment:
