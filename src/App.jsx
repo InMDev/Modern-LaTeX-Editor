@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import katex from 'katex';
 import { DEFAULT_LATEX } from './constants/math';
 import { formatInlineSelection } from './lib/formatInlineSelection';
+import { spreadsheetRows, spreadsheetHtml } from './lib/spreadsheet';
 import { visualShortcut } from './lib/visualShortcuts';
 import { formatListSelection, rangeSelectsBlockContent } from './lib/formatList';
 import { codeBlockToDelete, moveAcrossCodeBlock } from './lib/codeBlockEditing';
@@ -56,6 +57,7 @@ const describeBrowserProgress = (p) => {
 };
 const ENABLE_PDF_VIEW = false;
 const SHOW_STATUS_BUTTON = false;
+const LITERAL_TEXT_FIELDS = '.texure-codeblock textarea, .texure-table textarea';
 
 export default function LiveLatexEditor() {
   const [initialWorkspace, setInitialWorkspace] = useState(undefined);
@@ -275,7 +277,7 @@ function Editor({ initialWorkspace }) {
   useEffect(() => {
     const isNativeHistoryField = (el) => {
       const tag = String(el?.tagName || '').toLowerCase();
-      return tag === 'input' || tag === 'select' || (tag === 'textarea' && !el.closest('.texure-codeblock'));
+      return tag === 'input' || tag === 'select' || (tag === 'textarea' && !el.matches(LITERAL_TEXT_FIELDS));
     };
     const onBeforeInput = (ev) => {
       const root = visualEditorRef.current;
@@ -368,8 +370,8 @@ function Editor({ initialWorkspace }) {
       const active = document.activeElement;
       if (root.contains(active) && active.matches('.texure-codeblock')) return { block: nodePath(root, active) };
       if (active && active.tagName === 'TEXTAREA' && root.contains(active)) {
-        const code = Array.from(root.querySelectorAll('.texure-codeblock textarea')).indexOf(active);
-        if (code >= 0) return { code, start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection };
+        const field = Array.from(root.querySelectorAll(LITERAL_TEXT_FIELDS)).indexOf(active);
+        if (field >= 0) return { field, start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection };
       }
       const sel = window.getSelection?.();
       if (!sel || !sel.rangeCount) return null;
@@ -395,8 +397,8 @@ function Editor({ initialWorkspace }) {
           return;
         }
       }
-      if (selection && typeof selection.code === 'number') {
-        const textarea = root.querySelectorAll('.texure-codeblock textarea')[selection.code];
+      if (selection && typeof selection.field === 'number') {
+        const textarea = root.querySelectorAll(LITERAL_TEXT_FIELDS)[selection.field];
         if (textarea) {
           textarea.focus();
           textarea.setSelectionRange(selection.start, selection.end, selection.direction);
@@ -570,6 +572,10 @@ function Editor({ initialWorkspace }) {
     syncVisualFormatting();
 
     const target = e?.target;
+    if (target?.matches?.('table.texure-table textarea')) {
+      target.defaultValue = target.value.startsWith('\n') ? '\n' + target.value : target.value;
+      target.rows = target.value.split('\n').length;
+    }
     const codeBlock = target?.closest?.('.texure-codeblock');
     if (codeBlock && target.matches('textarea')) {
       target.rows = target.value.split('\n').length;
@@ -579,11 +585,11 @@ function Editor({ initialWorkspace }) {
     }
     const currentHtml = visualEditorRef.current.innerHTML;
     const isEditingMath = !!visualEditorRef.current.querySelector('.math-inline input, .math-block textarea');
-    const isEditingCode = !!visualEditorRef.current.querySelector('.texure-codeblock textarea');
+    const hasLiteralField = !!visualEditorRef.current.querySelector(LITERAL_TEXT_FIELDS);
     const maybeClean = maybeSanitizeEditorHtml(currentHtml);
     // Avoid clobbering dynamically-attached listeners (math input, confirm button, live preview)
     // by rewriting innerHTML while a math element is being edited.
-    if (!isEditingMath && !isEditingCode && maybeClean !== currentHtml) {
+    if (!isEditingMath && !hasLiteralField && maybeClean !== currentHtml) {
       visualEditorRef.current.innerHTML = maybeClean;
     }
     const bodyContent = htmlToLatex(maybeClean === currentHtml ? visualEditorRef.current : maybeClean);
@@ -614,7 +620,7 @@ function Editor({ initialWorkspace }) {
     const frag = tpl.content;
     const start = range.startContainer;
     const paragraph = (start.nodeType === 1 ? start : start.parentElement)?.closest('p,h1,h2,h3,h4');
-    if (paragraph && frag.firstElementChild?.matches('div,p,pre,ul,ol,blockquote')) {
+    if (paragraph && frag.firstElementChild?.matches('div,p,pre,ul,ol,blockquote,table')) {
       // Insert block widgets between paragraphs, including at a caret in the middle of a styled run.
       const tail = range.cloneRange();
       tail.setEnd(paragraph, paragraph.childNodes.length);
@@ -635,6 +641,7 @@ function Editor({ initialWorkspace }) {
       range.collapse(true);
       sel.removeAllRanges();
       sel.addRange(range);
+      if (last.matches?.('table.texure-table')) last.querySelector('textarea')?.select();
     }
     return true;
   };
@@ -726,7 +733,7 @@ function Editor({ initialWorkspace }) {
       const command = visualShortcut(e.nativeEvent);
       if (command) {
         const history = command === 'undo' || command === 'redo';
-        if (target !== e.currentTarget && !(history && target.matches('.texure-codeblock, .texure-codeblock textarea'))) return;
+        if (target !== e.currentTarget && !(history && target.matches(`.texure-codeblock, ${LITERAL_TEXT_FIELDS}`))) return;
         e.preventDefault();
         if (history) runVisualHistory(command);
         else if (!e.repeat) {
@@ -863,6 +870,28 @@ function Editor({ initialWorkspace }) {
           handleVisualInput({ target: textarea });
           return;
         }
+      }
+
+      const table = target.closest?.('table.texure-table');
+      if (table && target.matches('textarea')) {
+        const cells = Array.from(table.querySelectorAll('textarea'));
+        const next = cells[cells.indexOf(target) + (e.shiftKey ? -1 : 1)];
+        if (next) {
+          e.preventDefault();
+          next.focus();
+          next.select();
+        } else {
+          const range = document.createRange();
+          if (e.shiftKey) range.setStartBefore(table);
+          else range.setStartAfter(table);
+          range.collapse(true);
+          visualEditorRef.current.focus();
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          e.preventDefault();
+        }
+        return;
       }
 
       // If focus is inside an actual input/textarea (math editor), let Tab behave normally.
@@ -1379,13 +1408,17 @@ function Editor({ initialWorkspace }) {
 
   const handleVisualPaste = (e) => {
     try {
-      if (e.target.matches('.texure-codeblock textarea')) return;
+      if (e.target.matches('textarea,input,select')) return;
       const html = e.clipboardData?.getData('text/html');
       const text = e.clipboardData?.getData('text/plain');
       if (!html && !text) return;
       e.preventDefault();
       ensureVisualEditorSelection();
-      if (html) {
+      const rows = !inlineCodeArmedRef.current && !getInlineCodeAtSelection() && spreadsheetRows(text, html);
+      if (rows) {
+        const table = spreadsheetHtml(rows);
+        if (!insertHtmlAtSelection(table)) appendHtmlToVisualEditorEnd(table);
+      } else if (html) {
         const sanitized = sanitizeEditorHtml(html);
         if (!insertHtmlAtSelection(sanitized)) appendHtmlToVisualEditorEnd(sanitized);
       } else if (text) {
