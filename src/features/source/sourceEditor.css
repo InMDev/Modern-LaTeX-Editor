@@ -85,3 +85,8 @@
   .source-editor--matching mark.source-match--current { background: Highlight; color: HighlightText; outline-color: Highlight; }
   .source-editor--matching .source-editor__input { forced-color-adjust: none; color: transparent; background: transparent; }
 }
+
+.source-editor__highlight::highlight(texure-compiler-error) {
+  background-color: #792f3a;
+  text-decoration: underline wavy #fda4af;
+}

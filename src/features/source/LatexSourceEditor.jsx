@@ -79,7 +79,7 @@ function offsetAtPoint(input, mirror, x, y) {
   }
 }
 
-export default function LatexSourceEditor({ value, onChange, toolsOpen, onCloseTools, navigate, selectionRequest, onNavigated }) {
+export default function LatexSourceEditor({ value, onChange, toolsOpen, onCloseTools, navigate, selectionRequest, onNavigated, diagnostics }) {
   const inputRef = useRef(null);
   const highlightRef = useRef(null);
   const pendingValue = useRef(null);
@@ -97,6 +97,44 @@ export default function LatexSourceEditor({ value, onChange, toolsOpen, onCloseT
   const next = activeStart === null ? -1 : matches.findIndex(match => match.start >= activeStart);
   const active = activeStart !== null && next < 0 && matches.length ? 0 : next;
   const painted = useMemo(() => paintMatches(tokens, matches, active, offsets), [tokens, matches, active, offsets]);
+
+  useLayoutEffect(() => {
+    const registry = globalThis.CSS?.highlights;
+    if (!registry || !globalThis.Highlight || !diagnostics?.length) return;
+    const ranges = diagnostics.filter(item => item.range && item.severity === 'Error')
+      .map(item => ({ start: offsets.toDisplay(item.range.start), end: offsets.toDisplay(item.range.end) }))
+      .sort((a, b) => a.start - b.start);
+    if (!ranges.length) return;
+    const highlight = new Highlight();
+    const walker = document.createTreeWalker(highlightRef.current, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    let base = 0;
+    const locate = target => {
+      while (node && base + node.length < target) {
+        base += node.length;
+        node = walker.nextNode();
+      }
+      return node && [node, target - base];
+    };
+    // Several diagnostics can refer to the same line; highlight their union.
+    const merged = [];
+    for (const range of ranges) {
+      const last = merged.at(-1);
+      if (last && range.start <= last.end) last.end = Math.max(last.end, range.end);
+      else merged.push(range);
+    }
+    for (const entry of merged) {
+      const first = locate(entry.start);
+      const last = locate(entry.end);
+      if (!first || !last) continue;
+      const range = document.createRange();
+      range.setStart(...first);
+      range.setEnd(...last);
+      highlight.add(range);
+    }
+    registry.set('texure-compiler-error', highlight);
+    return () => registry.delete('texure-compiler-error');
+  }, [diagnostics, painted, offsets]);
 
   function syncScroll() {
     highlightRef.current.scrollTop = inputRef.current.scrollTop;

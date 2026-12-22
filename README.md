@@ -70,6 +70,10 @@ The [bundled local compiler helper](scripts/local-compiler.js) listens on all in
   <img src="docs/screenshots/demo2.png" alt="Texure toolbar and visual editor" width="800" />
 </p>
 
+## Compiler diagnostics
+
+Choose **File → Settings → Show logs** to compile the document and inspect errors and warnings. **Go to line** opens the matching source, selects the reported column or line, and provides a hint for common errors. Errors in a package, an included file, or a generated preamble line stay visible with their compiler location. Editing the source clears outdated highlights.
+
 ## Export accessible HTML
 
 Choose **File → Export accessible HTML** to download a standalone reading copy with heading links, selectable code and native MathML. Spreadsheet cells become table cells, footnote links lead to endnotes with return links, and custom LaTeX stays visible as source. Imported images travel with the file. Remote image URLs become links and unresolved file paths are shown as text, so opening the export makes no network requests.

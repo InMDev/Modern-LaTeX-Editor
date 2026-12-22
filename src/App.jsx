@@ -38,6 +38,7 @@ import { inferRequiredPackages, ensureUsePackagesInPreamble, ensureListingPreamb
 import { pickTexFile, writeFileText, isOpenFilePickerSupported } from './lib/fsAccess';
 import { useCompilerPreferences } from './features/compiler/useCompilerPreferences';
 import CompilerSettingsDialog from './features/compiler/CompilerSettingsDialog';
+import { compilerDiagnostics } from './features/compiler/diagnostics';
 import CompilerLogDialog from './features/compiler/CompilerLogDialog';
 import { normalizeLatexForPdf } from './features/compiler/pdfDocument';
 
@@ -135,6 +136,8 @@ function Editor({ initialWorkspace }) {
   const [logOpen, setLogOpen] = useState(false);
   const [logLoading, setLogLoading] = useState(false);
   const [logText, setLogText] = useState('');
+  const [logSource, setLogSource] = useState(null);
+
   const [compileStatus, setCompileStatus] = useState('idle'); // idle | checking | success | error
   const [compileSummary, setCompileSummary] = useState('');
   const [activeFileHandle, setActiveFileHandle] = useState(null);
@@ -161,6 +164,11 @@ function Editor({ initialWorkspace }) {
   const lintTimer = useRef(null);
   const lintReqId = useRef(0);
   const { compilerMode, selectCompilerMode, localCompilerUrl, changeLocalCompilerUrl } = useCompilerPreferences();
+  const diagnosticItems = React.useMemo(() =>
+    logSource?.original === latexCode && logSource.mode === compilerMode
+      ? compilerDiagnostics(logText, latexCode, logSource.compiled, logSource.root) : [],
+  [logText, latexCode, logSource, compilerMode]);
+
   const lastBrowserCompileRef = useRef(null);
   const latexCodeRef = useRef(latexCode);
   latexCodeRef.current = latexCode;
@@ -2509,6 +2517,7 @@ function Editor({ initialWorkspace }) {
       if (!isCurrentSource()) return;
       setCompileStatus(ok ? 'success' : 'error');
       setCompileSummary(summary);
+      setLogSource({ original: latexCodeRef.current, compiled: source, root: 'main.tex', mode: 'wasm' });
       setLogText(log);
     };
     try {
@@ -2543,6 +2552,10 @@ function Editor({ initialWorkspace }) {
       return;
     }
 
+    const recordLog = (text) => {
+      setLogSource({ original: code, compiled: code, root: compilerMode === 'local' ? 'document.tex' : 'main.tex', mode: compilerMode });
+      setLogText(text);
+    };
     if (compilerMode === 'local') {
       try {
         const url = localCompilerUrl || 'http://localhost:5001';
@@ -2558,19 +2571,19 @@ function Editor({ initialWorkspace }) {
         if (r.ok && data?.status === 'success') {
           setCompileStatus('success');
           setCompileSummary('Compiled successfully');
-          setLogText('Compiled successfully. No errors reported by local compiler.');
+          recordLog(data.log || 'Compiled successfully. No errors reported by local compiler.');
         } else {
           setCompileStatus('error');
           const log = data?.log || data?.error || data?.message || (typeof data === 'string' ? data : '') || 'Local compiler did not return details.';
           const summary = summarizeLatexLog(log) || 'Compilation failed';
           setCompileSummary(summary);
-          setLogText(log || 'Unknown error.');
+          recordLog(log || 'Unknown error.');
         }
       } catch (e) {
         if (currentId !== lintReqId.current) return;
         setCompileStatus('error');
         setCompileSummary('Local compiler offline');
-        setLogText(`Failed to contact local compiler at ${localCompilerUrl}.\n\nEnsure a secured local compiler helper is running. The bundled scripts/local-compiler.js is not sandboxed and must not be run without restricting and securing it.\n\nError details: ${String(e)}`);
+        recordLog(`Failed to contact local compiler at ${localCompilerUrl}.\n\nEnsure a secured local compiler helper is running. The bundled scripts/local-compiler.js is not sandboxed and must not be run without restricting and securing it.\n\nError details: ${String(e)}`);
       }
       return;
     }
@@ -2578,7 +2591,7 @@ function Editor({ initialWorkspace }) {
     if (!ENABLE_RTEX) {
       setCompileStatus('idle');
       setCompileSummary('Diagnostics unavailable');
-      setLogText('Compiler diagnostics are disabled or unavailable.\n\nTo enable diagnostics, you can:\n1. Choose "In-Browser WASM" in File -> Settings, then click Show logs to compile in your browser.\n2. Choose "Local Compiler" in File -> Settings and use a secured local compiler helper.\n3. Enable VITE_ENABLE_RTEX in your .env.local configuration file.');
+      recordLog('Compiler diagnostics are disabled or unavailable.\n\nTo enable diagnostics, you can:\n1. Choose "In-Browser WASM" in File -> Settings, then click Show logs to compile in your browser.\n2. Choose "Local Compiler" in File -> Settings and use a secured local compiler helper.\n3. Enable VITE_ENABLE_RTEX in your .env.local configuration file.');
       return;
     }
     try {
@@ -2593,19 +2606,19 @@ function Editor({ initialWorkspace }) {
       if (r.ok && data?.status === 'success') {
         setCompileStatus('success');
         setCompileSummary('Compiled successfully');
-        setLogText('Compiled successfully. No errors reported by the compiler.');
+        recordLog(data.log || 'Compiled successfully. No errors reported by the compiler.');
       } else {
         setCompileStatus('error');
         const log = data?.log || data?.error || data?.message || (typeof data === 'string' ? data : '') || 'Compiler did not return details.';
         const summary = summarizeLatexLog(log) || 'Compilation failed';
         setCompileSummary(summary);
-        setLogText(log || 'Unknown error.');
+        recordLog(log || 'Unknown error.');
       }
     } catch (e) {
       if (currentId !== lintReqId.current) return;
       setCompileStatus('error');
       setCompileSummary('Failed to contact compiler');
-      setLogText(`Failed to retrieve compiler log.\n\n${String(e)}`);
+      recordLog(`Failed to retrieve compiler log.\n\n${String(e)}`);
     }
   };
 
@@ -2640,6 +2653,7 @@ function Editor({ initialWorkspace }) {
     if (compilerMode === 'wasm') {
       const last = lastBrowserCompileRef.current;
       if (last && last.source === normalizeLatexForPdf(latexCode)) {
+        setLogSource({ original: latexCode, compiled: last.source, root: 'main.tex', mode: 'wasm' });
         setLogText(last.log);
         return;
       }
@@ -2650,7 +2664,7 @@ function Editor({ initialWorkspace }) {
       return;
     }
     // If we already have a log from background checking, don't recompile.
-    if (!logText) {
+    if (!logText || logSource?.original !== latexCode || logSource?.mode !== compilerMode) {
       setLogLoading(true);
       const id = ++lintReqId.current;
       await compileForDiagnostics(latexCode, id);
@@ -2915,6 +2929,7 @@ function Editor({ initialWorkspace }) {
       if (compilerMode !== 'wasm') {
         setCompileStatus('error');
         setCompileSummary(summarizeLatexLog(String(e?.message || '')) || 'Compilation failed');
+        setLogSource({ original: latexCode, compiled: exportLatex, root: compilerMode === 'local' ? 'document.tex' : 'main.tex', mode: compilerMode });
         setLogText(String(e?.message || e || 'PDF export failed.'));
       }
       setLogOpen(true);
@@ -3123,6 +3138,7 @@ function Editor({ initialWorkspace }) {
             </div>
             <LatexSourceEditor
               value={latexCode}
+              diagnostics={diagnosticItems}
               toolsOpen={sourceToolsOpen}
               onCloseTools={closeSourceTools}
               navigate={navigateToSource}
@@ -3527,6 +3543,12 @@ function Editor({ initialWorkspace }) {
         compilerMode={compilerMode}
         compileSummary={compileSummary}
         logText={logText}
+        diagnostics={diagnosticItems}
+        onJump={(range) => {
+          setLogOpen(false);
+          setSettingsOpen(false);
+          navigateToSource(range);
+        }}
         onClose={() => setLogOpen(false)}
       />
     )}
