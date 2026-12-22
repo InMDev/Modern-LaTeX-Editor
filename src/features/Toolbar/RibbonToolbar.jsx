@@ -29,6 +29,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { MATH_GROUPS } from '../../constants/math';
+import { shortcutKeys, usesCommandKey } from '../../lib/visualShortcuts';
 
 function Tooltip({ children }) {
   return (
@@ -41,20 +42,27 @@ function Tooltip({ children }) {
   );
 }
 
-function IconButton({ icon: Icon, onClick, active, title, className = '' }) {
+function IconButton({ icon: Icon, onClick, active, title, shortcut, className = '' }) {
+  const keys = shortcutKeys[shortcut];
+  const apple = keys && usesCommandKey();
+  const alternateRedo = shortcut === 'redo' && !apple;
+  const hint = keys ? `${title} (${apple ? 'Cmd' : 'Ctrl'}+${keys}${alternateRedo ? ' or Ctrl+Y' : ''})` : title;
+  const shortcuts = keys ? `${apple ? 'Meta' : 'Control'}+${keys}${alternateRedo ? ' Control+Y' : ''}` : undefined;
   return (
     <button
       onMouseDown={(e) => e.preventDefault()}
       onClick={(e) => onClick?.(e)}
-      title={title}
+      title={hint}
       aria-label={title}
+      aria-pressed={active}
+      aria-keyshortcuts={shortcuts}
       className={`relative group rounded p-1.5 text-slate-700 hover:bg-slate-100 transition-colors ${
         active ? 'bg-slate-200 text-blue-800' : ''
       } ${className}`}
     >
       <Icon size={16} />
       <span className="sr-only">{title}</span>
-      <Tooltip>{title}</Tooltip>
+      <Tooltip>{hint}</Tooltip>
     </button>
   );
 }
@@ -247,6 +255,7 @@ export default function RibbonToolbar({
   enableVisualTopbar,
   isMathActive,
   isInlineCodeActive = false,
+  selectionMarks = {},
   selectionFont,
   katexLoaded,
   zoom,
@@ -407,8 +416,8 @@ export default function RibbonToolbar({
     <div className="w-full border-b border-slate-200 bg-slate-50">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-2 py-1.5">
         <div className="flex items-center gap-1">
-          {ff.showUndo && <IconButton icon={Undo} onClick={() => actions.execCmd('undo')} title="Undo" />}
-          {ff.showRedo && <IconButton icon={Redo} onClick={() => actions.execCmd('redo')} title="Redo" />}
+          {ff.showUndo && <IconButton icon={Undo} onClick={() => actions.execCmd('undo')} title="Undo" shortcut="undo" />}
+          {ff.showRedo && <IconButton icon={Redo} onClick={() => actions.execCmd('redo')} title="Redo" shortcut="redo" />}
         </div>
 
         <div role="tablist" aria-label="Ribbon Tabs" className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
@@ -552,11 +561,11 @@ export default function RibbonToolbar({
 
 	              {hasTextStyles && (
 	                <Group title="Styles">
-	                  {ff.showBold && <IconButton icon={Bold} onClick={() => actions.execCmd('bold')} title="Bold" />}
-	                  {ff.showItalic && <IconButton icon={Italic} onClick={() => actions.execCmd('italic')} title="Italic" />}
-                  {ff.showUnderline && <IconButton icon={Underline} onClick={() => actions.execCmd('underline')} title="Underline" />}
+	                  {ff.showBold && <IconButton icon={Bold} onClick={() => actions.execCmd('bold')} title="Bold" shortcut="bold" active={Boolean(selectionMarks.bold)} />}
+	                  {ff.showItalic && <IconButton icon={Italic} onClick={() => actions.execCmd('italic')} title="Italic" shortcut="italic" active={Boolean(selectionMarks.italic)} />}
+                  {ff.showUnderline && <IconButton icon={Underline} onClick={() => actions.execCmd('underline')} title="Underline" shortcut="underline" active={Boolean(selectionMarks.underline)} />}
                   {ff.showInlineCode && (
-                    <IconButton icon={Code} onClick={() => actions.insertInlineCode?.()} active={isInlineCodeActive} title="Inline Code" />
+                    <IconButton icon={Code} onClick={() => actions.insertInlineCode?.()} active={isInlineCodeActive} title="Inline Code" shortcut="inlineCode" />
                   )}
                 </Group>
               )}

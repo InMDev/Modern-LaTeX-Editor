@@ -244,41 +244,50 @@ Line\\\\break
     expect(html).not.toMatch(/margin-left/i);
   });
 
-  it('latexToHtml syntax-highlights code blocks by language', () => {
-    const latex = String.raw`\\begin{document}
-\\begin{lstlisting}[language=JavaScript]
-const x = "hi"; // c
-x += 1;
-42
-\\end{lstlisting}
-\\end{document}`;
-    const html = latexToHtml(latex);
-    expect(html).toContain('texure-code-preview');
-    expect(html).toContain('texure-tok-keyword');
-    expect(html).toContain('texure-tok-string');
-    expect(html).toContain('texure-tok-comment');
-    expect(html).toContain('texure-tok-number');
-    expect(html).toContain('texure-tok-operator');
+  it('builds a single multiline text control and a labeled language chooser through sanitization', () => {
+    const code = '\n  <title> & \t x\n\n';
+    const source = `\\begin{lstlisting}[language=TypeScript]\n${code}\n\\end{lstlisting}`;
+    const root = document.createElement('div');
+    root.innerHTML = sanitizeEditorHtml(latexToHtml(source));
+    const block = root.querySelector('[role="group"][aria-label="Code block"]');
+    expect(block.getAttribute('tabindex')).toBe('-1');
+    expect(block.querySelectorAll('textarea')).toHaveLength(1);
+    const input = block.querySelector('textarea[aria-label="Code"]');
+    expect(input.value).toBe(code);
+    expect(input.wrap).toBe('off');
+    expect(input.rows).toBe(code.split('\n').length);
+    expect(block.querySelector('[aria-label="Programming language"]').value).toBe('typescript');
   });
 
-  it('latexToHtml syntax-highlights multiple languages and aliases', () => {
-    const latex = String.raw`\begin{document}
-\begin{minted}{js}const x = 1; // c\end{minted}
-\begin{minted}{ts}const y = 2;\end{minted}
-\begin{minted}{typescript}const z = 3;\end{minted}
-\begin{minted}{python}# c
-x = 1\end{minted}
-\begin{minted}{bash}echo $HOME # c\end{minted}
-\begin{minted}{latex}% c
-\alpha\end{minted}
-\begin{minted}{html}<div class="x">y</div>\end{minted}
-\end{document}`;
-    const html = latexToHtml(latex);
-    expect(html).toContain('texure-tok-variable');
-    expect(html).toContain('texure-tok-tag');
-    expect(html).toContain('texure-tok-comment');
-    expect(html).toContain('texure-tok-keyword');
+  it('preserves source listing options and user-defined languages when the code or its language changes', () => {
+    const options = '[caption={Count, with [units]},language={My DSL},numbers=left]';
+    const root = document.createElement('div');
+    root.innerHTML = sanitizeEditorHtml(latexToHtml(`\\begin{lstlisting}${options}\nx\n\\end{lstlisting}`));
+    const block = root.querySelector('.texure-codeblock');
+    expect(block.querySelector('select').value).toBe('My DSL');
+    block.setAttribute('data-texure-code', 'y');
+    expect(htmlToLatex(root)).toBe(`\\begin{lstlisting}${options}\ny\n\\end{lstlisting}`);
+    block.setAttribute('data-texure-code-lang', 'cpp');
+    expect(htmlToLatex(root)).toContain('[caption={Count, with [units]},language=C++,numbers=left]');
+    block.setAttribute('data-texure-code-lang', 'text');
+    expect(htmlToLatex(root)).toContain('[caption={Count, with [units]},numbers=left]');
   });
+
+  it.each(['{[Sharp]C}', '[Sharp]C'])('round trips C# option %s with a valid LaTeX header', (option) => {
+    const root = document.createElement('div');
+    root.innerHTML = latexToHtml(`\\begin{lstlisting}[frame=single,language=${option}]\nx\n\\end{lstlisting}`);
+    expect(root.querySelector('select').value).toBe('csharp');
+    expect(htmlToLatex(root)).toBe('\\begin{lstlisting}[frame=single,language={[Sharp]C}]\nx\n\\end{lstlisting}');
+  });
+
+  it.each([['py', 'Python'], ['js', 'JavaScript'], ['plain', ''], ['text', '']])(
+    'writes the listings driver for the %s alias while preserving other options', (alias, name) => {
+      const root = document.createElement('div');
+      root.innerHTML = latexToHtml(`\\begin{lstlisting}[frame=single,language=${alias}]\nx\n\\end{lstlisting}`);
+      const opt = name ? `,language=${name}` : '';
+      expect(htmlToLatex(root)).toBe(`\\begin{lstlisting}[frame=single${opt}]\nx\n\\end{lstlisting}`);
+    }
+  );
 
   it('latexToHtml supports minted, manual spacing, and page breaks', () => {
     const latex = String.raw`\\begin{document}
@@ -391,7 +400,7 @@ UNKNOWN
       'go',
       'rust',
       'c',
-      'text',
+      'unknown',
     ]);
   });
 
@@ -639,9 +648,9 @@ Text after.
       '<div class="texure-codeblock" contenteditable="false" data-texure-code-lang="unknown" data-texure-code="UNKNOWN"></div>',
     ].join('');
     const out = htmlToLatex(html);
-    expect(out).toContain('\\begin{lstlisting}[language=JavaScript]');
+    expect(out).toContain('\\begin{lstlisting}[language=TypeScript]');
     expect(out).toContain('\\begin{lstlisting}[language=C++]');
-    expect(out).toContain('\\begin{lstlisting}[language=[Sharp]C]');
+    expect(out).toContain('\\begin{lstlisting}[language={[Sharp]C}]');
     expect(out).toContain('\\begin{lstlisting}[language=bash]');
     expect(out).toContain('\\begin{lstlisting}[language=JSON]');
     expect(out).toContain('\\begin{lstlisting}[language=yaml]');

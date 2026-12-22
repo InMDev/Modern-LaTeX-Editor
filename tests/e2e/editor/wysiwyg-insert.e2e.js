@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import fc from 'fast-check';
 import { writeFile } from 'node:fs/promises';
 import { blockExternalRequests } from '../../support/documentJourney.js';
 import {
@@ -45,11 +46,44 @@ test.afterEach(async ({ page }, testInfo) => {
   expect(blocked.filter((url) => !ALLOWED_BLOCKED.has(url))).toEqual([]);
 });
 
+test('code block keeps a multiline paste in its textarea', async ({ page }) => {
+  await insertButton(page, 'codeBlock').click();
+  const code = editor(page).locator('.texure-code-input');
+  await expect(code).toBeFocused();
+  const pasted = 'if (a < b) {\n\treturn "&";\n}';
+  const allowed = await code.evaluate((field, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', text);
+    clipboardData.setData('text/html', '<b>formatted clipboard preview</b>');
+    return field.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  }, pasted);
+  expect(allowed).toBe(true);
+  // A synthetic paste has no native default action. Deliver its text to the still-focused field.
+  await page.keyboard.insertText(pasted);
+  await expect(code).toHaveValue(pasted);
+  await expect(source(page)).toHaveValue(literal(`\\begin{lstlisting}\n${pasted}\n\\end{lstlisting}`));
+  await expect(editor(page).locator('p').first()).toHaveText(SAMPLE);
+  await expect(editor(page)).not.toContainText('formatted clipboard preview');
+});
+
 test('every Insert ribbon action is visible', async ({ page }) => {
   await expect(page.getByRole('tabpanel', { name: 'Insert' }).getByRole('button')).toHaveCount(Object.keys(insertButtons).length);
   for (const key of Object.keys(insertButtons)) {
     await expect(insertButton(page, key), key).toBeVisible();
   }
+});
+
+test('code block handles virtual-keyboard deletion without a hardware keydown', async ({ page }) => {
+  await insertButton(page, 'codeBlock').click();
+  const code = editor(page).locator('.texure-code-input');
+  await expect(code).toBeFocused();
+  const canceled = await code.evaluate((field) => !field.dispatchEvent(new InputEvent('beforeinput', {
+    bubbles: true, cancelable: true, inputType: 'deleteContentBackward',
+  })));
+  expect(canceled).toBe(true);
+  await expect(code).toHaveCount(0);
+  await expect(source(page)).not.toHaveValue(/\\begin\{lstlisting\}/);
+  await expect(editor(page)).toBeFocused();
 });
 
 for (const { label, button, field, tag, typed, sourcePattern } of [
@@ -119,8 +153,9 @@ test('code block edits language and code, and Tab/Shift+Tab indent inside it', a
   await insertButton(page, 'codeBlock').click();
   const block = editor(page).locator('.texure-codeblock');
   const code = block.locator('textarea.texure-code-input');
-  const language = block.locator('select.texure-code-lang');
+  const language = block.getByLabel('Programming language');
   await expect(code).toBeFocused();
+  await expect(language).toBeVisible();
   await expect(language).toHaveValue('text');
 
   await code.pressSequentially('def f():');
@@ -141,14 +176,282 @@ test('code block edits language and code, and Tab/Shift+Tab indent inside it', a
   await expect(code).toHaveValue('def f():\nreturn 1');
   await expect(code).not.toBeFocused();
 
+  await block.hover();
   await language.selectOption('python');
   await expect(block).toHaveAttribute('data-texure-code-lang', 'python');
   await expect(source(page)).toHaveValue(literal('\\begin{lstlisting}[language=Python]\ndef f():\nreturn 1\n\\end{lstlisting}'));
-  await expect(block.locator('.texure-code-preview code')).toContainText('return 1');
-
   await rebuildVisual(page);
-  await expect(editor(page).locator('select.texure-code-lang')).toHaveValue('python');
-  await expect(editor(page).locator('textarea.texure-code-input')).toHaveValue('def f():\nreturn 1');
+  await source(page).hover();
+  await expect(language).toBeHidden();
+  await expect(code).toHaveValue('def f():\nreturn 1');
+  const idleHeight = await block.evaluate((el) => el.offsetHeight);
+  await block.hover();
+  await expect(language).toBeVisible();
+  await expect(language).toHaveValue('python');
+  expect(await block.evaluate((el) => el.offsetHeight)).toBe(idleHeight);
+});
+
+for (const key of ['Backspace', 'Delete']) {
+  test(`code block: ${key} removes an empty block and leaves both paragraphs editable`, async ({ page }) => {
+    await seed(page, `${SAMPLE}\n\nTail`);
+    await caretAfter(page, SAMPLE);
+    await insertButton(page, 'codeBlock').click();
+    const code = editor(page).locator('.texure-code-input');
+    await expect(code).toBeFocused();
+    await code.pressSequentially('x');
+    await code.press('ControlOrMeta+a');
+    await code.press(key);
+    await expect(code).toBeFocused();
+    await expect(code).toHaveValue('');
+    await code.press(key);
+    await expect(code).toHaveCount(0);
+    await expect(editor(page)).toBeFocused();
+    await expect(source(page)).not.toHaveValue(/\\begin\{lstlisting\}/);
+    await page.keyboard.type('New text');
+    await rebuildVisual(page);
+    await expect(editor(page)).toContainText(SAMPLE);
+    await expect(editor(page)).toContainText('New text');
+    await expect(editor(page)).toContainText('Tail');
+  });
+
+  test(`code block: ${key} from adjacent prose removes only that block, including across undo and redo`, async ({ page }) => {
+    const listing = (code) => `\\begin{lstlisting}[language=Python]\n${code}\n\\end{lstlisting}`;
+    await seed(page, [SAMPLE, listing('first'), 'Middle', listing('last'), 'Tail'].join('\n\n'));
+    await selectText(page, 'Middle');
+    await page.evaluate((key) => {
+      const selection = window.getSelection();
+      if (key === 'Backspace') selection.collapseToStart();
+      else selection.collapseToEnd();
+    }, key);
+    await page.keyboard.press(key);
+    const kept = key === 'Backspace' ? 'last' : 'first';
+    const removed = key === 'Backspace' ? 'first' : 'last';
+    const code = editor(page).locator('.texure-code-input');
+    await expect(code).toHaveCount(1);
+    await expect(code).toHaveValue(kept);
+    await expect(source(page)).not.toHaveValue(literal(listing(removed)));
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(code).toHaveCount(2);
+    await expect(code.first()).toHaveValue('first');
+    await expect(code.last()).toHaveValue('last');
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await rebuildVisual(page);
+    await expect(code).toHaveCount(1);
+    await expect(code).toHaveValue(kept);
+    await expect(editor(page).locator('p')).toHaveText([SAMPLE, 'Middle', 'Tail']);
+  });
+}
+
+test('code block: Escape selects a nonempty block for keyboard deletion', async ({ page }) => {
+  const listing = '\\begin{lstlisting}\nkeep this line\n\\end{lstlisting}';
+  await seed(page, `${SAMPLE}\n\n${listing}`);
+  const block = editor(page).locator('.texure-codeblock');
+  const code = block.locator('textarea');
+  await code.focus();
+  await code.evaluate((el) => el.setSelectionRange(0, 0));
+  await code.press('Backspace');
+  await code.evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
+  await code.press('Delete');
+  await expect(code).toHaveValue('keep this line');
+  await code.press('Escape');
+  await expect(block).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(code).toBeFocused();
+  await code.press('Escape');
+  await page.keyboard.press('Delete');
+  await expect(block).toHaveCount(0);
+  await expect(source(page)).not.toHaveValue(literal(listing));
+  await expect(editor(page)).toContainText(SAMPLE);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(block).toBeFocused();
+  await expect(code).toHaveValue('keep this line');
+});
+
+test('code block horizontal arrows cross both paragraph boundaries without adding undo steps', async ({ page }) => {
+  const text = 'first\nsecond';
+  await seed(page, `${SAMPLE}\n\n\\begin{lstlisting}\n${text}\n\\end{lstlisting}\n\nTail`);
+  const code = editor(page).locator('.texure-code-input');
+  await expect(code).toHaveValue(text);
+  const original = await source(page).inputValue();
+  await caretAfter(page, SAMPLE);
+  await page.keyboard.press('ArrowRight');
+  await expect(code).toBeFocused();
+  expect(await caretOf(code)).toEqual([0, 0]);
+  await page.keyboard.press('Shift+ArrowLeft');
+  await expect(code).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.type('!');
+  await expect(editor(page).locator('p').first()).toHaveText(SAMPLE + '!');
+  await page.keyboard.press('ArrowRight');
+  await expect(code).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(source(page)).toHaveValue(original);
+
+  await selectText(page, 'Tail');
+  await page.evaluate(() => getSelection().collapseToStart());
+  await page.keyboard.press('ArrowLeft');
+  await expect(code).toBeFocused();
+  expect(await caretOf(code)).toEqual([text.length, text.length]);
+  await page.keyboard.press('ArrowRight');
+  await expect(editor(page)).toBeFocused();
+  await expect(source(page)).toHaveValue(original);
+  await page.keyboard.type('!');
+  await expect(editor(page).locator('p').last()).toHaveText('!Tail');
+  await expect(code).toHaveValue(text);
+});
+
+test('code block vertical arrows cross on the edge row and navigate wrapped prose and multiline code', async ({ page }) => {
+  const before = SAMPLE + ' top ' + 'word '.repeat(75) + 'uppermarker';
+  const after = 'lowermarker ' + 'word '.repeat(75) + 'last row';
+  const lines = ['0123456789'.repeat(9), 'middle code line', 'x'];
+  const text = lines.join('\n');
+  await seed(page, `${before}\n\n\\begin{lstlisting}\n${text}\n\\end{lstlisting}\n\n${after}`);
+  const code = editor(page).locator('.texure-code-input');
+  await expect(code).toHaveValue(text);
+  const original = await source(page).inputValue();
+  const paragraphs = editor(page).locator('p');
+  for (const p of await paragraphs.all()) {
+    expect(await p.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    })).toBeGreaterThan(2);
+  }
+  const caretIn = (p) => p.evaluate((el) => el.contains(getSelection().focusNode));
+  const codeLine = () => code.evaluate((el) => el.value.slice(0, el.selectionStart).split('\n').length);
+  await caretAfter(page, SAMPLE);
+  await page.keyboard.press('ArrowDown');
+  await expect(editor(page)).toBeFocused();
+  expect(await caretIn(paragraphs.first())).toBe(true);
+  await caretAfter(page, 'upper');
+  const fromX = await page.evaluate(() => getSelection().getRangeAt(0).getBoundingClientRect().x);
+  await page.keyboard.press('ArrowDown');
+  await expect(code).toBeFocused();
+  expect(await codeLine()).toBe(1);
+  const column = await code.evaluate((el, x) => {
+    const bounds = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.font = `${style.fontSize} ${style.fontFamily}`;
+    const advance = ctx.measureText('0').width * bounds.width / el.offsetWidth;
+    return Math.round((x - bounds.left) / advance);
+  }, fromX);
+  expect(column).toBeGreaterThan(0);
+  expect(column).toBeLessThan(lines[0].length);
+  expect(await caretOf(code)).toEqual([column, column]);
+  await page.keyboard.press('ArrowDown');
+  await expect(code).toBeFocused();
+  expect(await codeLine()).toBe(2);
+  await page.keyboard.press('ArrowDown');
+  expect(await codeLine()).toBe(3);
+  await page.keyboard.press('ArrowDown');
+  await expect(editor(page)).toBeFocused();
+  expect(await caretIn(paragraphs.last())).toBe(true);
+  await page.keyboard.press('ArrowUp');
+  await expect(code).toBeFocused();
+  expect(await codeLine()).toBe(3);
+  await caretAfter(page, 'last row');
+  await page.keyboard.press('ArrowUp');
+  await expect(editor(page)).toBeFocused();
+  expect(await caretIn(paragraphs.last())).toBe(true);
+  await caretAfter(page, 'lower');
+  await page.keyboard.press('ArrowUp');
+  await expect(code).toBeFocused();
+  expect(await codeLine()).toBe(3);
+  expect(await caretOf(code)).toEqual([text.length, text.length]);
+  await page.keyboard.press('ArrowUp');
+  expect(await codeLine()).toBe(2);
+  await page.keyboard.press('ArrowUp');
+  expect(await codeLine()).toBe(1);
+  await page.keyboard.press('ArrowUp');
+  await expect(editor(page)).toBeFocused();
+  expect(await caretIn(paragraphs.first())).toBe(true);
+  await page.keyboard.press('ArrowDown');
+  await expect(code).toBeFocused();
+  expect(await codeLine()).toBe(1);
+  await expect(source(page)).toHaveValue(original);
+});
+
+test('code block arrows travel directly between two consecutive listings', async ({ page }) => {
+  await seed(page, `${SAMPLE}\n\n\\begin{lstlisting}\nfirst\n\\end{lstlisting}\n\n\\begin{lstlisting}\na\nbc\n\\end{lstlisting}`);
+  const code = editor(page).locator('.texure-code-input');
+  await expect(code).toHaveCount(2);
+  const original = await source(page).inputValue();
+  const first = code.first();
+  const second = code.last();
+  await first.focus();
+  await first.evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
+  for (const [forward, backward, intoSecond, backToFirst] of [
+    ['ArrowRight', 'ArrowLeft', 0, 5],
+    ['ArrowDown', 'ArrowUp', 1, 1],
+  ]) {
+    await page.keyboard.press(forward);
+    await expect(second).toBeFocused();
+    expect(await caretOf(second)).toEqual([intoSecond, intoSecond]);
+    await page.keyboard.press(backward);
+    await expect(first).toBeFocused();
+    expect(await caretOf(first)).toEqual([backToFirst, backToFirst]);
+  }
+  await expect(source(page)).toHaveValue(original);
+});
+
+test('code block keeps the first focused textarea when a source edit rebuilds the visual editor', async ({ page }) => {
+  const monitor = await editor(page).evaluateHandle((root) => {
+    const focusedAfterPaint = new Promise((resolve) => {
+      const observer = new MutationObserver(() => {
+        const field = root.querySelector('.texure-code-input');
+        if (!field) return;
+        observer.disconnect();
+        field.focus();
+        field.setSelectionRange(1, 1);
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(document.activeElement === field)));
+      });
+      observer.observe(root, { childList: true });
+    });
+    return { focusedAfterPaint };
+  });
+  await seed(page, `${SAMPLE}\n\n\\begin{lstlisting}\nabc\n\\end{lstlisting}`);
+  expect(await monitor.evaluate((state) => state.focusedAfterPaint)).toBe(true);
+  await page.keyboard.press('Delete');
+  await expect(editor(page).locator('.texure-code-input')).toHaveValue('ac');
+  await expect(source(page)).toHaveValue(literal('\\begin{lstlisting}\nac\n\\end{lstlisting}'));
+});
+
+test('code block: fuzzes typing and deletion against a plain-text model', async ({ page }) => {
+  test.setTimeout(90_000);
+  const edit = fc.record({
+    key: fc.constantFrom('Backspace', 'Delete', 'insert'),
+    a: fc.nat(64), b: fc.nat(64), range: fc.boolean(),
+    text: fc.constantFrom('x', '\n', '  ', '&<>', '\\alpha'),
+  });
+  const cases = fc.sample(fc.array(edit, { minLength: 5, maxLength: 10 }), { seed: 20261222, numRuns: 20 });
+  const code = editor(page).locator('.texure-code-input');
+  const listing = (body) => `\\begin{lstlisting}\n${body}\n\\end{lstlisting}`;
+  for (const [i, edits] of cases.entries()) {
+    let value = `\nif (${i})\n\n\n  x\n`;
+    await seed(page, `${SAMPLE}\n\n${listing(value)}\n\nTail`);
+    await expect(code).toHaveValue(value);
+    for (const { key, a, b, range, text } of edits) {
+      let start = a % (value.length + 1);
+      let end = range ? b % (value.length + 1) : start;
+      [start, end] = [Math.min(start, end), Math.max(start, end)];
+      await code.evaluate((el, [from, to]) => { el.focus(); el.setSelectionRange(from, to); }, [start, end]);
+      if (key === 'insert') await page.keyboard.insertText(text);
+      else await page.keyboard.press(key);
+      if (!value && key !== 'insert') {
+        await expect(code).toHaveCount(0);
+        await expect(source(page)).not.toHaveValue(/\\begin\{lstlisting\}/);
+        break;
+      }
+      if (start === end && key === 'Backspace') start = Math.max(0, start - 1);
+      if (start === end && key === 'Delete') end = Math.min(value.length, end + 1);
+      value = value.slice(0, start) + (key === 'insert' ? text : '') + value.slice(end);
+      await expect(code).toHaveValue(value);
+      await expect(source(page)).toHaveValue(literal(listing(value)));
+    }
+    await expect(editor(page).locator('p')).toHaveText([SAMPLE, 'Tail']);
+  }
 });
 
 for (const { label, button, heading, length, selector, cssProp, cmd } of [

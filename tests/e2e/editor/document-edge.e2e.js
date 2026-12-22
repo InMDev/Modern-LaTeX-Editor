@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { blockExternalRequests } from '../../support/documentJourney.js';
+import { blockExternalRequests, readStoredWorkspace } from '../../support/documentJourney.js';
 
 const original = String.raw`\documentclass{article}
 \begin{document}
@@ -52,18 +52,24 @@ test('reopening with autosave off uses the starter document and retains the save
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
   await menu(page, 'Settings');
   const settings = page.getByRole('dialog', { name: 'Settings' });
-  await settings.getByRole('checkbox', { name: 'Autosave' }).uncheck();
+  const autosave = settings.getByRole('checkbox', { name: 'Autosave' });
+  await expect(autosave).toBeChecked();
+  await autosave.click();
+  await expect(autosave).not.toBeChecked();
   await settings.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByText('Autosave off')).toBeVisible();
+  expect(await readStoredWorkspace(page, baseURL)).toMatchObject({
+    enabled: false, draft: null, versions: [{ doc: { source: original } }],
+  });
   await page.reload();
   await expect(source(page)).toHaveValue(starter);
   await expect(page.getByText('Autosave off')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Version history', exact: true }).click();
   const history = page.getByRole('dialog', { name: 'Version history' });
-  await history.getByText('Preview source').first().click();
-  await expect(history.locator('pre')).toContainText('Original saved source');
-  await history.getByRole('button', { name: 'Restore version' }).first().click();
+  await history.getByText('Preview source', { exact: true }).click();
+  await expect(history.locator('pre')).toHaveText(original);
+  await history.getByRole('button', { name: 'Restore version', exact: true }).click();
   await expect(source(page)).toHaveValue(original);
 });
 

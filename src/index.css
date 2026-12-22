@@ -171,6 +171,51 @@
     font-weight: inherit;
 }
 
+.texure-codeblock {
+    position: relative;
+    margin-block: 1.2em;
+    text-indent: 0;
+}
+
+.texure-code-input {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    resize: none;
+    background: transparent;
+    color: inherit;
+    font: 1em/1.2 'KaTeX_Typewriter', 'Latin Modern Mono', monospace;
+    text-align: left;
+    white-space: pre;
+    tab-size: 4;
+}
+
+.texure-codeblock:focus,
+.texure-code-input:focus-visible {
+    outline: 2px solid #64748b;
+    outline-offset: 2px;
+}
+
+.texure-code-lang {
+    position: absolute;
+    z-index: 1;
+    right: 0;
+    bottom: 100%;
+    visibility: hidden;
+    padding: 2px 6px;
+    border: 1px solid #94a3b8;
+    border-radius: 4px;
+    background: white;
+    color: #334155;
+    font: 12px/1.4 system-ui, sans-serif;
+}
+
+.texure-codeblock:hover > .texure-code-lang,
+.texure-codeblock:focus-within > .texure-code-lang {
+    visibility: visible;
+}
+
 .latex-page {
     width: 8.5in !important;
     min-height: 11in !important;

@@ -25,18 +25,34 @@ describe('PDF source preparation', () => {
     const source = '\\documentclass{article}\n\\usepackage{minted}\n\\begin{document}\n\\begin{minted}{python}\nprint(1)\n\\end{minted}\n\\end{document}';
     const result = normalizeLatexForPdf(source);
     expect(result).not.toContain('minted');
-    expect(result).toContain('\\usepackage{listings}\n\\begin{document}');
+    expect(result).toContain('\\usepackage{listings}\n\\lstset{basicstyle=\\ttfamily');
     expect(result).toContain('\\begin{lstlisting}[language=python]\nprint(1)\n\\end{lstlisting}');
     expect(normalizeLatexForPdf(result)).toBe(result);
   });
 
-  it('preserves a preexisting listings package and source without a document boundary', () => {
-    const source = String.raw`\usepackage{listings}\begin{document}\begin{lstlisting}a\end{lstlisting}`;
+  it('preserves existing listing styles and source without a document boundary', () => {
+    const source = String.raw`\usepackage{listings}\lstset{basicstyle=\small}\begin{document}\begin{lstlisting}a\end{lstlisting}`;
     expect(normalizeLatexForPdf(source)).toBe(source);
     expect(normalizeLatexForPdf(String.raw`\begin{lstlisting}a\end{lstlisting}`)).toBe(String.raw`\begin{lstlisting}a\end{lstlisting}`);
   });
 
+  it('preserves literal commands and document boundaries inside existing and converted listings', () => {
+    const sample = String.raw`\begin{document}
+\mintinline{py}|a_b|  \textcolor{transparent}{sample}
+\end{document}`;
+    const source = `\\begin{document}\n\\begin{minted}{JavaScript}\n${sample}\n\\end{minted}\n\\begin{verbatim}\n${sample}\n\\end{verbatim}\n\\textcolor{transparent}{After}\n\\end{document}`;
+    const out = normalizeLatexForPdf(source);
+    expect(out).toContain(`\\begin{lstlisting}[language=JavaScript]\n${sample}\n\\end{lstlisting}`);
+    expect(out).toContain(`\\begin{verbatim}\n${sample}\n\\end{verbatim}\nAfter`);
+    expect(normalizeLatexForPdf(out)).toBe(out);
+  });
+
   it('converts inline minted with safe LaTeX escaping', () => {
     expect(normalizeLatexForPdf(String.raw`\mintinline{python}|a_b|`)).toBe(String.raw`\texttt{a\_b}`);
+  });
+
+  it('exports legacy C# listings and plain minted without changing their literal bodies', () => {
+    const source = '\\begin{lstlisting}[language=[Sharp]C]\nvar a = 1;\n\\end{lstlisting}\n\\begin{minted}{text}\nx\n\\end{minted}';
+    expect(normalizeLatexForPdf(source)).toBe('\\begin{lstlisting}[language={[Sharp]C}]\nvar a = 1;\n\\end{lstlisting}\n\\begin{lstlisting}\nx\n\\end{lstlisting}');
   });
 });

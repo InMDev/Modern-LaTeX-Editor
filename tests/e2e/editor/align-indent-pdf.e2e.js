@@ -125,6 +125,63 @@ const shortWords = (letter) => Array.from({ length: 160 }, (_, i) => `${letter}$
 const RIGHT_CONTROL = shortWords('K');
 const RIGHT_INDENT = shortWords('J');
 
+test('code blocks export every offered language and match the visual tab width and line spacing', async ({ page }, testInfo) => {
+  test.setTimeout(5 * 60 * 1000);
+  const listing = (code) => `\\begin{lstlisting}\n${code}\n\\end{lstlisting}`;
+  const blocks = editor(page).locator('.texure-codeblock');
+  await source(page).fill(doc(listing('Sample')));
+  await expect(blocks).toHaveCount(1);
+  const languages = await blocks.locator('option').evaluateAll((options) => options.map((opt) => opt.value));
+  expect(languages).toContain('python');
+  const markers = languages.map((_, i) => `Marker${String.fromCharCode(65 + i)}`);
+  const measured = 'Origin\n    Spaces\n\tTabstop\n\nFinalrow';
+  await source(page).fill(doc([listing(measured), ...markers.map(listing)].join('\n\n')));
+  await expect(blocks).toHaveCount(1 + languages.length);
+  for (const [i, language] of languages.entries()) {
+    const block = blocks.nth(i + 1);
+    await block.hover();
+    await block.locator('select').selectOption(language);
+  }
+  await rebuildVisual(page);
+  for (const [i, language] of languages.entries()) {
+    await expect(blocks.nth(i + 1).locator('select')).toHaveValue(language);
+  }
+
+  const visual = await blocks.first().locator('textarea').evaluate(async (input) => {
+    await document.fonts.ready;
+    const style = getComputedStyle(input);
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.font = `${style.fontSize} ${style.fontFamily}`;
+    const block = input.closest('.texure-codeblock');
+    return {
+      line: parseFloat(style.lineHeight),
+      space: ctx.measureText(' ').width,
+      tab: Number(style.tabSize),
+      height: input.offsetHeight,
+      nextBlock: block.nextElementSibling.offsetTop - block.offsetTop,
+    };
+  });
+  await writeFile(testInfo.outputPath('code-block-visual.json'), JSON.stringify(visual, null, 2));
+  const lines = await exportPdfLines(page, testInfo, 'code-blocks');
+  for (const marker of markers) expect(lines.filter((line) => line.text === marker), marker).toHaveLength(1);
+  const position = (text) => {
+    const matches = lines.filter((line) => line.text === text);
+    expect(matches, text).toHaveLength(1);
+    return matches[0];
+  };
+  const origin = position('Origin');
+  const spaces = position('Spaces');
+  const tab = position('Tabstop');
+  const end = position('Finalrow');
+  // PDF user units are 1/72 inch; CSS pixels are 1/96 inch.
+  expect(spaces.x - origin.x).toBeCloseTo(4 * visual.space * 0.75, 0);
+  expect(tab.x - origin.x).toBeCloseTo(visual.tab * visual.space * 0.75, 0);
+  expect(origin.y - spaces.y).toBeCloseTo(visual.line * 0.75, 0);
+  expect(tab.y - end.y).toBeCloseTo(2 * visual.line * 0.75, 0);
+  expect(origin.y - position(markers[0]).y).toBeCloseTo(visual.nextBlock * 0.75, 0);
+  expect(visual.height).toBeCloseTo(5 * visual.line, 0);
+});
+
 test('aligned indents from Tab keep their alignment and real indent in the exported PDF', async ({ page }, testInfo) => {
   test.setTimeout(5 * 60 * 1000);
   // Paragraphs are justified by default, so the Justify pair starts centered to make Justify an explicit change.

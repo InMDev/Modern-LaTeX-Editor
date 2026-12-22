@@ -1,8 +1,8 @@
-import { escapeLatex } from '../../lib/latex';
+import { escapeLatex, splitLatexDocument } from '../../lib/latex';
+import { CODE_ENVIRONMENT_RE, listingOptions, parseListing } from '../../lib/codeBlock';
+import { ensureListingPreamble } from '../../lib/preamble';
 
-export const normalizeLatexForPdf = (input) => {
-  let out = String(input || '');
-
+const normalizeProse = (out) => {
   // Avoid xcolor errors when "transparent" is accidentally used as a color name.
   out = out.replace(/\\colorbox\{transparent\}\{([^}]*)\}/gi, '$1');
   out = out.replace(/\\textcolor\{transparent\}\{([^}]*)\}/gi, '$1');
@@ -19,14 +19,7 @@ export const normalizeLatexForPdf = (input) => {
     return `\\colorbox[HTML]{${v.toUpperCase()}}{`;
   });
 
-  // Convert minted to listings to avoid pygmentize/shell-escape requirements on remote compilers.
-  out = out.replace(/\\begin\{minted\}(?:\[[^\]]*\])?\{([^}]*)\}([\s\S]*?)\\end\{minted\}/g, (_, lang, body) => {
-    const code = String(body || '').replace(/^\n/, '').replace(/\n$/, '');
-    const safeLang = String(lang || '').trim();
-    const opt = safeLang ? `[language=${safeLang}]` : '';
-    return `\\begin{lstlisting}${opt}\n${code}\n\\end{lstlisting}`;
-  });
-  out = out.replace(/\\mintinline(?:\[[^\]]*\])?\{([^}]*)\}([^\s])([\s\S]*?)\2/g, (_, _lang, _delim, code) => {
+  out = out.replace(/\\mintinline(?:\[[^\]]*\])?\{([^}]*)\}([^\s{])([\s\S]*?)\2/g, (_, _lang, _delim, code) => {
     return `\\texttt{${escapeLatex(String(code || ''))}}`;
   });
   out = out.replace(/\\mintinline(?:\[[^\]]*\])?\{([^}]*)\}\{([\s\S]*?)\}/g, (_, _lang, code) => {
@@ -34,12 +27,33 @@ export const normalizeLatexForPdf = (input) => {
   });
   out = out.replace(/^\s*\\usepackage(?:\[[^\]]*\])?\{minted\}\s*$/gmi, '');
 
-  if (/\\begin\{lstlisting\}/.test(out) && !/\\usepackage(?:\[[^\]]*\])?\{listings\}/.test(out)) {
-    const insertPoint = out.indexOf('\\begin{document}');
-    if (insertPoint !== -1) {
-      out = out.slice(0, insertPoint) + '\\usepackage{listings}\n' + out.slice(insertPoint);
-    }
-  }
-
   return out;
+};
+
+export const normalizeLatexForPdf = (input) => {
+  const source = String(input || '');
+  let out = '';
+  let offset = 0;
+  for (const match of source.matchAll(CODE_ENVIRONMENT_RE)) {
+    out += normalizeProse(source.slice(offset, match.index));
+    const [, env, content] = match;
+    const minted = env === 'minted' && content.match(/^(?:\[[^\]]*\])?\{([^}]*)\}([\s\S]*)$/);
+    if (minted) {
+      const language = minted[1].trim();
+      const options = language ? listingOptions(language, `[language=${language}]`) : '';
+      const code = minted[2].replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+      out += `\\begin{lstlisting}${options}\n${code}\n\\end{lstlisting}`;
+    } else if (env === 'lstlisting' && content.startsWith('[')) {
+      const { code, language } = parseListing(content);
+      const options = content.slice(0, content.length - code.length);
+      out += `\\begin{lstlisting}${listingOptions(language, options)}${code}\\end{lstlisting}`;
+    } else {
+      out += match[0];
+    }
+    offset = match.index + match[0].length;
+  }
+  out += normalizeProse(source.slice(offset));
+  if (!out.includes('\\begin{lstlisting}')) return out;
+  const { preamble, body, end } = splitLatexDocument(out);
+  return preamble ? ensureListingPreamble(preamble, body) + body + end : out;
 };

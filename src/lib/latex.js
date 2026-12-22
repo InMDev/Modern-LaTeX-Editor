@@ -1,5 +1,6 @@
 // LaTeX helpers and WASM compiler integration
 import katex from 'katex';
+import { CODE_ENVIRONMENT_RE, CODE_LANGUAGES, listingOptions, normalizeCodeLanguage, parseListing } from './codeBlock';
 
 // Env flags (evaluated at module load)
 const WASM_MODULE = import.meta.env.VITE_WASM_LATEX_MODULE; // optional ESM module id or URL
@@ -21,169 +22,21 @@ const toSafeCssLength = (raw) => {
   return null;
 };
 
-const TEXURE_CODE_LANGS = [
-  'text',
-  'javascript',
-  'typescript',
-  'python',
-  'java',
-  'c',
-  'cpp',
-  'csharp',
-  'go',
-  'rust',
-  'bash',
-  'json',
-  'yaml',
-  'html',
-  'css',
-  'latex',
-];
-
-const highlightCodeHtml = (lang, code) => {
-  const rawLang = String(lang).trim().toLowerCase();
-  const normalizedLang = rawLang === 'ts' ? 'typescript' : rawLang === 'js' ? 'javascript' : rawLang;
-  const src = String(code || '');
-  if (!src) return '';
-
-  const wrap = (type, text) => {
-    const safe = escapeHtml(text);
-    if (!type) return safe;
-    const base = 'texure-tok';
-    const cls =
-      type === 'comment'
-        ? `${base} texure-tok-comment text-slate-500 italic`
-        : type === 'string'
-          ? `${base} texure-tok-string text-emerald-700`
-          : type === 'keyword'
-            ? `${base} texure-tok-keyword text-purple-700`
-            : type === 'number'
-              ? `${base} texure-tok-number text-amber-700`
-              : type === 'variable'
-                ? `${base} texure-tok-variable text-sky-700`
-                : type === 'tag'
-                  ? `${base} texure-tok-tag text-rose-700`
-                  : `${base} texure-tok-${type} text-slate-700`;
-    return `<span class="${cls}">${safe}</span>`;
-  };
-
-  const jsLike = new Set(['javascript', 'typescript', 'java', 'c', 'cpp', 'csharp', 'go', 'rust']);
-  const hashComment = new Set(['python', 'bash', 'yaml']);
-
-  const patterns = [];
-  patterns.push({ type: null, re: /\s+/y });
-
-  if (normalizedLang === 'html') {
-    patterns.push({ type: 'tag', re: /<\/?[A-Za-z][^>]*>/y });
-  }
-
-  if (jsLike.has(normalizedLang) || normalizedLang === 'css') {
-    patterns.push({ type: 'comment', re: /\/\/[^\n]*/y });
-    patterns.push({ type: 'comment', re: /\/\*[\s\S]*?\*\//y });
-  } else if (hashComment.has(normalizedLang)) {
-    patterns.push({ type: 'comment', re: /#[^\n]*/y });
-  } else if (normalizedLang === 'latex') {
-    patterns.push({ type: 'comment', re: /%[^\n]*/y });
-  }
-
-  if (normalizedLang === 'javascript' || normalizedLang === 'typescript') {
-    patterns.push({ type: 'string', re: /`(?:\\[\s\S]|[^`\\])*`/y });
-    patterns.push({ type: 'string', re: /"(?:\\.|[^"\\])*"/y });
-    patterns.push({ type: 'string', re: /'(?:\\.|[^'\\])*'/y });
-  } else if (normalizedLang === 'python') {
-    patterns.push({ type: 'string', re: /'''[\s\S]*?'''/y });
-    patterns.push({ type: 'string', re: /"""[\s\S]*?"""/y });
-    patterns.push({ type: 'string', re: /"(?:\\.|[^"\\])*"/y });
-    patterns.push({ type: 'string', re: /'(?:\\.|[^'\\])*'/y });
-  } else if (normalizedLang === 'json') {
-    patterns.push({ type: 'string', re: /"(?:\\.|[^"\\])*"/y });
-  } else {
-    patterns.push({ type: 'string', re: /"(?:\\.|[^"\\])*"/y });
-    patterns.push({ type: 'string', re: /'(?:\\.|[^'\\])*'/y });
-  }
-
-  patterns.push({ type: 'number', re: /\b\d+(?:\.\d+)?\b/y });
-
-  if (normalizedLang === 'bash') {
-    patterns.push({ type: 'variable', re: /\$[A-Za-z_][A-Za-z0-9_]*/y });
-  }
-  if (normalizedLang === 'latex') {
-    patterns.push({ type: 'keyword', re: /\\[A-Za-z@]+/y });
-  }
-
-  const keywordSets = {
-    javascript: [
-      'const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'switch', 'case',
-      'break', 'continue', 'class', 'extends', 'new', 'try', 'catch', 'finally', 'throw', 'import',
-      'from', 'export', 'default', 'async', 'await', 'typeof', 'instanceof', 'true', 'false', 'null',
-      'undefined',
-    ],
-    python: [
-      'def', 'return', 'if', 'elif', 'else', 'for', 'while', 'break', 'continue', 'class', 'import',
-      'from', 'as', 'try', 'except', 'finally', 'raise', 'with', 'lambda', 'pass', 'True', 'False',
-      'None', 'async', 'await',
-    ],
-    json: ['true', 'false', 'null'],
-    bash: ['if', 'then', 'fi', 'for', 'in', 'do', 'done', 'case', 'esac', 'while', 'until', 'function'],
-  };
-
-  const kw = keywordSets[normalizedLang] || (normalizedLang === 'typescript' ? keywordSets.javascript : null);
-  if (kw && kw.length) {
-    patterns.push({ type: 'keyword', re: new RegExp(`\\b(?:${kw.map((k) => k.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')).join('|')})\\b`, 'y') });
-  }
-
-  // Basic operators (covered by the fallback styling branch in `wrap`).
-  if (jsLike.has(normalizedLang) || normalizedLang === 'python' || normalizedLang === 'bash') {
-    patterns.push({ type: 'operator', re: /[=<>!:+\-*\/]+/y });
-  }
-
-  let i = 0;
-  let out = '';
-  while (i < src.length) {
-    let matched = false;
-    for (const p of patterns) {
-      p.re.lastIndex = i;
-      const m = p.re.exec(src);
-      if (!m) continue;
-      out += wrap(p.type, m[0]);
-      i = p.re.lastIndex;
-      matched = true;
-      break;
-    }
-    if (!matched) {
-      out += escapeHtml(src[i]);
-      i += 1;
-    }
-  }
-  return out;
-};
-
-const buildCodeBlockHtml = (lang, code) => {
-  const langId = String(lang || '').trim() || 'text';
-  const safeLang = escapeHtml(langId);
-  const codeText = String(code || '');
-  const encoded = encodeURIComponent(codeText);
-  const highlighted = highlightCodeHtml(langId, codeText);
-
-  const options = TEXURE_CODE_LANGS.map((l) => {
-    const selected = l === safeLang ? ' selected' : '';
-    return `<option value="${escapeHtml(l)}"${selected}>${escapeHtml(l)}</option>`;
-  }).join('');
-
+export const buildCodeBlockHtml = (lang, code, options = [], tempId = '') => {
+  const language = normalizeCodeLanguage(lang);
+  const languages = Array.from(CODE_LANGUAGES);
+  if (!CODE_LANGUAGES.has(language)) languages.push([language, language]);
+  const choices = languages.map(([id, label]) =>
+    `<option value="${escapeHtml(id)}"${id === language ? ' selected' : ''}>${escapeHtml(label)}</option>`
+  ).join('');
+  const listing = options.length ? ` data-texure-code-options="${escapeHtml(`[${options.join(',')}]`)}"` : '';
+  const temp = tempId ? ` data-texure-temp-id="${escapeHtml(tempId)}"` : '';
   return [
-    `<div class="texure-codeblock not-prose my-4 border border-slate-200 rounded-lg overflow-hidden bg-slate-50" contenteditable="false" data-texure-code-lang="${safeLang}" data-texure-code="${encoded}">`,
-    `  <div class="flex items-center gap-2 px-2 py-1 bg-white border-b border-slate-200">`,
-    `    <select class="texure-code-lang text-xs font-medium text-slate-700 px-2 py-1 rounded border border-slate-200 bg-white">`,
-    `      ${options}`,
-    `    </select>`,
-    `    <span class="text-[11px] text-slate-500">Code</span>`,
-    `  </div>`,
-    `  <div class="relative">`,
-    `    <pre class="texure-code-preview absolute inset-0 m-0 p-3 overflow-auto font-mono text-sm leading-5 whitespace-pre text-slate-800 pointer-events-none select-none" aria-hidden="true"><code class="whitespace-pre">${highlighted}</code></pre>`,
-    `    <textarea class="texure-code-input relative z-10 w-full min-h-[120px] p-3 font-mono text-sm leading-5 bg-transparent text-transparent caret-slate-800 focus:outline-none resize-none overflow-auto" spellcheck="false">${escapeHtml(codeText)}</textarea>`,
-    `  </div>`,
-    `</div>`,
-  ].join('\n');
+    `<div class="texure-codeblock not-prose" role="group" aria-label="Code block" tabindex="-1" contenteditable="false" data-texure-code-lang="${escapeHtml(language)}" data-texure-code="${encodeURIComponent(code.toWellFormed())}"${listing}${temp}>`,
+    `<select class="texure-code-lang" aria-label="Programming language" title="Programming language">${choices}</select>`,
+    `<textarea class="texure-code-input" aria-label="Code" title="Press Escape to select the block, then Backspace or Delete to remove it" spellcheck="false" wrap="off" rows="${code.split('\n').length}">${code.startsWith('\n') ? '\n' : ''}${escapeHtml(code)}</textarea>`,
+    '</div>',
+  ].join('');
 };
 
 const LATEX_ESCAPES = {
@@ -574,39 +427,19 @@ const convertLatexSegments = (input) => {
   };
   content = replaceLeftskipGroups(content, renderLeftskip);
   content = content
-    .replace(/\\begin\{verbatim\}([\s\S]*?)\\end\{verbatim\}/g, (_, c) => {
-      const code = String(c || '').replace(/^\n/, '').replace(/\n$/, '');
-      return protectBlock(buildCodeBlockHtml('text', code));
-    })
-    .replace(/\\begin\{minted\}(?:\[[^\]]*\])?\{([^}]*)\}([\s\S]*?)\\end\{minted\}/g, (_, lang, c) => {
-      const code = String(c || '').replace(/^\n/, '').replace(/\n$/, '');
-      return protectBlock(buildCodeBlockHtml(lang, code));
-    })
-    .replace(/\\begin\{lstlisting\}(?:\[([^\]]*)\])?([\s\S]*?)\\end\{lstlisting\}/g, (_, optText, c) => {
-      const opts = String(optText || '');
-      const langMatch = opts.match(/(?:^|,)\s*language\s*=\s*([^,\]]+)\s*(?:,|$)/i);
-      const rawLang = (langMatch?.[1] || 'text').trim();
-      const normalized = (() => {
-        const l = rawLang.toLowerCase();
-        if (!l || l === 'text') return 'text';
-        if (l === 'javascript' || l === 'js') return 'javascript';
-        if (l === 'python' || l === 'py') return 'python';
-        if (l === 'bash' || l === 'sh' || l === 'shell') return 'bash';
-        if (l === 'json') return 'json';
-        if (l === 'yaml' || l === 'yml') return 'yaml';
-        if (l === 'html') return 'html';
-        if (l === 'css') return 'css';
-        if (l === 'tex' || l === 'latex') return 'latex';
-        if (l.includes('c++') || l === 'cpp') return 'cpp';
-        if (l.includes('sharp') || l === 'c#' || l === 'csharp') return 'csharp';
-        if (l === 'java') return 'java';
-        if (l === 'go') return 'go';
-        if (l === 'rust') return 'rust';
-        if (l === 'c') return 'c';
-        return 'text';
-      })();
-      const code = String(c || '').replace(/^\n/, '').replace(/\n$/, '');
-      return protectBlock(buildCodeBlockHtml(normalized, code));
+    .replace(CODE_ENVIRONMENT_RE, (source, environment, body) => {
+      let language = 'text';
+      let options = [];
+      let code = body;
+      if (environment === 'lstlisting') {
+        ({ language, options, code } = parseListing(body));
+      } else if (environment === 'minted') {
+        const header = body.match(/^(?:\[[^\]]*\])?\{([^}]*)\}/);
+        if (!header) return source;
+        language = header[1];
+        code = body.slice(header[0].length);
+      }
+      return protectBlock(buildCodeBlockHtml(language, code.replace(/^\n/, '').replace(/\n$/, ''), options));
     })
     // Inline minted (delimiter form): \mintinline{lang}|code|
     .replace(/\\mintinline(?:\[[^\]]*\])?\{([^}]*)\}([^\s{])([\s\S]*?)\2/g, (_, lang, delim, c) => {
@@ -908,11 +741,26 @@ const convertLatexSegments = (input) => {
   });
 };
 
+export const splitLatexDocument = (source) => {
+  const boundaries = Array.from(source.matchAll(/\\(begin|end)\{document\}/g));
+  // A literal LaTeX example can itself contain an entire document.
+  const spans = source.includes('\\begin{lstlisting}') || source.includes('\\begin{verbatim}') || source.includes('\\begin{minted}')
+    ? findCodeSpans(source) : [];
+  const begin = boundaries.find((m) => m[1] === 'begin' && !codeSpanAt(spans, m.index));
+  const bodyStart = begin ? begin.index + begin[0].length : 0;
+  const end = boundaries.find((m) => m[1] === 'end' && m.index >= bodyStart && !codeSpanAt(spans, m.index));
+  return {
+    preamble: source.slice(0, bodyStart),
+    body: source.slice(bodyStart, end?.index),
+    end: end ? source.slice(end.index) : '',
+  };
+};
+
 const latexToHtml = (latex) => {
   if (!latex) return "";
   const source = String(latex).replace(/\r\n?/g, '\n');
-  const bodyMatch = source.match(/\\begin{document}([\s\S]*?)\\end{document}/);
-  return convertLatexSegments(bodyMatch ? bodyMatch[1] : source).map((seg) => seg.html).join('');
+  const { body } = splitLatexDocument(source);
+  return convertLatexSegments(body).map((seg) => seg.html).join('');
 };
 
 const htmlToLatex = (html) => {
@@ -953,26 +801,6 @@ const htmlToLatex = (html) => {
     return `${fmt(num)}${unit}`;
   };
 
-  const toListingsLanguage = (rawLang) => {
-    const l = String(rawLang || '').trim().toLowerCase();
-    if (!l || l === 'text' || l === 'plain' || l === 'plaintext') return null;
-    if (l === 'js' || l === 'javascript') return 'JavaScript';
-    if (l === 'ts' || l === 'typescript') return 'JavaScript';
-    if (l === 'py' || l === 'python') return 'Python';
-    if (l === 'c++' || l === 'cpp') return 'C++';
-    if (l === 'c#' || l === 'csharp') return '[Sharp]C';
-    if (l === 'bash' || l === 'sh' || l === 'shell') return 'bash';
-    if (l === 'json') return 'JSON';
-    if (l === 'yaml' || l === 'yml') return 'yaml';
-    if (l === 'html') return 'HTML';
-    if (l === 'css') return 'CSS';
-    if (l === 'latex' || l === 'tex') return 'TeX';
-    if (l === 'java') return 'Java';
-    if (l === 'go') return 'Go';
-    if (l === 'rust') return 'Rust';
-    if (l === 'c') return 'C';
-    return null;
-  };
   const rgbToHex = (color) => {
     if (!color) return null;
     const c = color.trim();
@@ -1033,7 +861,7 @@ const htmlToLatex = (html) => {
     return false;
   };
 
-  // Shields user blank lines in display math from the output's blank-line collapse.
+  // Keep literal newlines through the surrounding document's blank-line collapse.
   let mathNewline = '\n';
   let mathNewlines = 0;
   // Display math and raw source blocks keep their exact line breaks through the blank-line collapse below.
@@ -1085,13 +913,11 @@ const htmlToLatex = (html) => {
 
       if (node.classList.contains('texure-codeblock')) {
         const lang = (node.getAttribute('data-texure-code-lang') || 'text').trim();
-        const encoded = node.getAttribute('data-texure-code') || '';
+        const encoded = node.getAttribute('data-texure-code');
         const textarea = node.querySelector('textarea');
-        const code = encoded ? decodeURIComponent(encoded) : (textarea?.value || textarea?.textContent || '');
-        const safeCode = String(code || '').replace(/^\n/, '').replace(/\n$/, '');
-        const langOpt = toListingsLanguage(lang);
-        const opt = langOpt ? `[language=${langOpt}]` : '';
-        return `\n\\begin{lstlisting}${opt}\n${safeCode}\n\\end{lstlisting}\n`;
+        const code = encoded === null ? (textarea?.value ?? '') : decodeURIComponent(encoded);
+        const opt = listingOptions(lang, node.getAttribute('data-texure-code-options') || '');
+        return `\n\\begin{lstlisting}${opt}${shieldNewlines(`\n${code}\n`)}\\end{lstlisting}\n`;
       }
 
       if (node.classList.contains('math-block')) {
@@ -1111,10 +937,8 @@ const htmlToLatex = (html) => {
         const codeEl = node.querySelector('code');
         const lang = (codeEl?.getAttribute?.('data-texure-code-lang') || node.getAttribute?.('data-texure-code-lang') || '').trim();
         const code = (codeEl ? codeEl.textContent : node.textContent) || '';
-        const safeCode = String(code || '').replace(/^\n/, '').replace(/\n$/, '');
-        const listingLang = toListingsLanguage(lang);
-        const opt = listingLang ? `[language=${listingLang}]` : '';
-        return `\n\\begin{lstlisting}${opt}\n${safeCode}\n\\end{lstlisting}\n`;
+        const opt = listingOptions(lang);
+        return `\n\\begin{lstlisting}${opt}${shieldNewlines(`\n${code}\n`)}\\end{lstlisting}\n`;
       }
 
       const inlineCode = tagName === 'code' || node.classList.contains('texure-inline-code') || isNotionInlineCodeStyle(node);

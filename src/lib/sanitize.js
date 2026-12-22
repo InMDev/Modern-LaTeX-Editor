@@ -62,6 +62,7 @@ const GLOBAL_ATTRS = new Set([
   'data-texure-latex',
   'data-texure-code-lang',
   'data-texure-code',
+  'data-texure-code-options',
   'data-texure-image-id',
   'data-texure-temp-id',
   'data-texure-img-width',
@@ -70,6 +71,7 @@ const GLOBAL_ATTRS = new Set([
   'data-texure-img-y',
   'title',
   'aria-hidden',
+  'aria-label',
   'role',
 ]);
 
@@ -77,7 +79,7 @@ const TAG_ATTRS = {
   a: new Set(['href', 'target', 'rel', ...GLOBAL_ATTRS]),
   img: new Set(['src', 'alt', ...GLOBAL_ATTRS]),
   input: new Set(['type', 'disabled', 'value', ...GLOBAL_ATTRS]),
-  textarea: new Set(['value', ...GLOBAL_ATTRS]),
+  textarea: new Set(['value', 'wrap', 'rows', 'spellcheck', ...GLOBAL_ATTRS]),
   select: new Set(['value', ...GLOBAL_ATTRS]),
   option: new Set(['value', 'selected', ...GLOBAL_ATTRS]),
   // Allow a conservative set of MathML attributes used by KaTeX
@@ -254,6 +256,7 @@ export const sanitizeEditorHtml = (html) => {
       const name = attr.name.toLowerCase();
       const value = attr.value;
 
+      if (name === 'tabindex' && value === '-1' && tag === 'div' && el.classList.contains('texure-codeblock')) continue;
       if (name.startsWith('on')) {
         el.removeAttribute(attr.name);
         continue;
@@ -294,6 +297,8 @@ export const sanitizeEditorHtml = (html) => {
       }
     }
 
+    // An HTML parser consumes the first newline after a textarea's start tag.
+    if (tag === 'textarea' && el.textContent.startsWith('\n')) el.prepend('\n');
     if (tag === 'a' && el.getAttribute('target') === '_blank') {
       el.setAttribute('rel', 'noopener noreferrer');
     } else if (tag === 'a') {

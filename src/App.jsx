@@ -2,7 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import katex from 'katex';
 import { DEFAULT_LATEX } from './constants/math';
 import { formatInlineSelection } from './lib/formatInlineSelection';
+import { visualShortcut } from './lib/visualShortcuts';
 import { formatListSelection, rangeSelectsBlockContent } from './lib/formatList';
+import { codeBlockToDelete, moveAcrossCodeBlock } from './lib/codeBlockEditing';
 import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
 import {
   Code, Download, NotebookPen, Image as ImageIcon, Minus, X, FileUp, Save, ImagePlus, RotateCw, Settings, History
@@ -15,7 +17,9 @@ import {
   unescapeLatex,
   fetchWithTimeout,
   readJSONSafe,
+  splitLatexDocument,
   latexToHtml,
+  buildCodeBlockHtml,
   htmlToLatex,
   summarizeLatexLog,
   compileWithWasmLatex,
@@ -23,7 +27,7 @@ import {
 import { compileLatexInBrowser } from './lib/browserCompiler';
 import { sanitizeEditorHtml, maybeSanitizeEditorHtml } from './lib/sanitize';
 import { putImageFile, getImageRecord } from './lib/idb';
-import { inferRequiredPackages, ensureUsePackagesInPreamble } from './lib/preamble';
+import { inferRequiredPackages, ensureUsePackagesInPreamble, ensureListingPreamble } from './lib/preamble';
 import { pickTexFile, writeFileText, isOpenFilePickerSupported } from './lib/fsAccess';
 import { useCompilerPreferences } from './features/compiler/useCompilerPreferences';
 import CompilerSettingsDialog from './features/compiler/CompilerSettingsDialog';
@@ -99,6 +103,7 @@ function Editor({ initialWorkspace }) {
   // recorded before that write no longer match the text, so they must not run.
   const sourceFenceRef = useRef({ value: latexCode, userValue: latexCode, redoable: 0 });
   const [isInlineCodeActive, setIsInlineCodeActive] = useState(false);
+  const [selectionMarks, setSelectionMarks] = useState({});
   const [selectionFont, setSelectionFont] = useState(null);
   const [isMathActive, setIsMathActive] = useState(false);
   const [activeMathInput, setActiveMathInput] = useState(null);
@@ -252,9 +257,11 @@ function Editor({ initialWorkspace }) {
     const newHtml = sanitizeEditorHtml(latexToHtml(latexCode));
     if (!root || root.innerHTML !== newHtml) {
       setHtmlContent(newHtml);
+      // Write once so a code field focused during a source rebuild keeps its caret.
       if (root) root.innerHTML = newHtml;
     }
     resetVisualHistory(root);
+    syncVisualFormatting();
   }, [latexCode, activeTab, splitPreviewMode]);
 
   useEffect(() => {
@@ -271,8 +278,15 @@ function Editor({ initialWorkspace }) {
       return tag === 'input' || tag === 'select' || (tag === 'textarea' && !el.closest('.texure-codeblock'));
     };
     const onBeforeInput = (ev) => {
-      if (ev.inputType !== 'historyUndo' && ev.inputType !== 'historyRedo') return;
       const root = visualEditorRef.current;
+      if (ev.inputType === 'deleteContentBackward' || ev.inputType === 'deleteContentForward') {
+        // Virtual keyboards can send beforeinput without a keydown.
+        if (ev.cancelable && !ev.isComposing && root?.contains(ev.target)) {
+          deleteCodeBlockAtSelection(ev, ev.inputType === 'deleteContentBackward');
+        }
+        return;
+      }
+      if (ev.inputType !== 'historyUndo' && ev.inputType !== 'historyRedo') return;
       const active = document.activeElement;
       const target = ev.target;
       if (root && root.contains(active) && !isNativeHistoryField(active)) {
@@ -352,9 +366,10 @@ function Editor({ initialWorkspace }) {
   const captureVisualSelection = (root) => {
     try {
       const active = document.activeElement;
+      if (root.contains(active) && active.matches('.texure-codeblock')) return { block: nodePath(root, active) };
       if (active && active.tagName === 'TEXTAREA' && root.contains(active)) {
         const code = Array.from(root.querySelectorAll('.texure-codeblock textarea')).indexOf(active);
-        if (code >= 0) return { code, start: active.selectionStart, end: active.selectionEnd };
+        if (code >= 0) return { code, start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection };
       }
       const sel = window.getSelection?.();
       if (!sel || !sel.rangeCount) return null;
@@ -362,7 +377,8 @@ function Editor({ initialWorkspace }) {
       const start = nodePath(root, range.startContainer);
       const end = nodePath(root, range.endContainer);
       if (!start || !end) return null;
-      return { start, startOffset: range.startOffset, end, endOffset: range.endOffset };
+      const backward = !range.collapsed && (sel.anchorNode !== range.startContainer || sel.anchorOffset !== range.startOffset);
+      return { start, startOffset: range.startOffset, end, endOffset: range.endOffset, backward };
     } catch {
       return null;
     }
@@ -372,11 +388,18 @@ function Editor({ initialWorkspace }) {
 
   const restoreVisualSelection = (root, selection) => {
     try {
+      if (selection?.block) {
+        const block = nodeAtPath(root, selection.block);
+        if (block?.matches?.('.texure-codeblock')) {
+          block.focus();
+          return;
+        }
+      }
       if (selection && typeof selection.code === 'number') {
         const textarea = root.querySelectorAll('.texure-codeblock textarea')[selection.code];
         if (textarea) {
           textarea.focus();
-          textarea.setSelectionRange(selection.start, selection.end);
+          textarea.setSelectionRange(selection.start, selection.end, selection.direction);
           return;
         }
       }
@@ -394,8 +417,12 @@ function Editor({ initialWorkspace }) {
         range.selectNodeContents(root);
         range.collapse(false);
       }
-      sel.removeAllRanges();
-      sel.addRange(range);
+      if (selection?.backward) {
+        sel.setBaseAndExtent(range.endContainer, range.endOffset, range.startContainer, range.startOffset);
+      } else {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
     } catch { /* ignore */ }
   };
 
@@ -522,6 +549,7 @@ function Editor({ initialWorkspace }) {
       }
       hydrateRestoredImages(root);
       restoreVisualSelection(root, entry.selection);
+      syncVisualFormatting();
     } finally {
       h.restoring = false;
     }
@@ -541,155 +569,14 @@ function Editor({ initialWorkspace }) {
     cleanupEmptyInlineCode();
     syncVisualFormatting();
 
-    const autoGrowCodeTextarea = (textarea) => {
-      if (!textarea || !textarea.style) return;
-      try {
-        textarea.style.height = 'auto';
-        textarea.style.overflowY = 'hidden';
-        const min = 120;
-        const next = Math.max(min, textarea.scrollHeight || min);
-        textarea.style.height = `${next}px`;
-      } catch { /* ignore */ }
-    };
-
-    const highlightCodeHtml = (lang, code) => {
-      const rawLang = String(lang || '').trim().toLowerCase() || 'text';
-      const normalizedLang = rawLang === 'ts' ? 'typescript' : rawLang === 'js' ? 'javascript' : rawLang;
-      const src = String(code || '');
-      if (!src) return '';
-
-      const wrap = (type, text) => {
-        const safe = escapeHtml(text);
-        if (!type) return safe;
-        const base = 'texure-tok';
-        const cls =
-          type === 'comment'
-            ? `${base} texure-tok-comment text-slate-500 italic`
-            : type === 'string'
-              ? `${base} texure-tok-string text-emerald-700`
-              : type === 'keyword'
-                ? `${base} texure-tok-keyword text-purple-700`
-                : type === 'number'
-                  ? `${base} texure-tok-number text-amber-700`
-                  : type === 'variable'
-                    ? `${base} texure-tok-variable text-sky-700`
-                    : type === 'tag'
-                      ? `${base} texure-tok-tag text-rose-700`
-                      : `${base} texure-tok-${type} text-slate-700`;
-        return `<span class="${cls}">${safe}</span>`;
-      };
-
-      const jsLike = new Set(['javascript', 'typescript', 'java', 'c', 'cpp', 'csharp', 'go', 'rust']);
-      const hashComment = new Set(['python', 'bash', 'yaml']);
-
-      const patterns = [];
-      patterns.push({ type: null, re: /\s+/y });
-      if (normalizedLang === 'html') patterns.push({ type: 'tag', re: /<\/?[A-Za-z][^>]*>/y });
-
-      if (jsLike.has(normalizedLang) || normalizedLang === 'css') {
-        patterns.push({ type: 'comment', re: /\/\/[^\n]*/y });
-        patterns.push({ type: 'comment', re: /\/\*[\s\S]*?\*\//y });
-      } else if (hashComment.has(normalizedLang)) {
-        patterns.push({ type: 'comment', re: /#[^\n]*/y });
-      } else if (normalizedLang === 'latex') {
-        patterns.push({ type: 'comment', re: /%[^\n]*/y });
-      }
-
-      if (normalizedLang === 'javascript' || normalizedLang === 'typescript') {
-        patterns.push({ type: 'string', re: /`(?:\\[\s\S]|[^`\\])*`/y });
-        patterns.push({ type: 'string', re: /"(?:\\.|[^"\\])*"/y });
-        patterns.push({ type: 'string', re: /'(?:\\.|[^'\\])*'/y });
-      } else if (normalizedLang === 'python') {
-        patterns.push({ type: 'string', re: /'''[\s\S]*?'''/y });
-        patterns.push({ type: 'string', re: /"""[\s\S]*?"""/y });
-        patterns.push({ type: 'string', re: /"(?:\\.|[^"\\])*"/y });
-        patterns.push({ type: 'string', re: /'(?:\\.|[^'\\])*'/y });
-      } else {
-        patterns.push({ type: 'string', re: /"(?:\\.|[^"\\])*"/y });
-        patterns.push({ type: 'string', re: /'(?:\\.|[^'\\])*'/y });
-      }
-
-      patterns.push({ type: 'number', re: /\b\d+(?:\.\d+)?\b/y });
-      if (normalizedLang === 'bash') patterns.push({ type: 'variable', re: /\$[A-Za-z_][A-Za-z0-9_]*/y });
-      if (normalizedLang === 'latex') patterns.push({ type: 'keyword', re: /\\[A-Za-z@]+/y });
-
-      const kw = (normalizedLang === 'typescript' ? 'javascript' : normalizedLang) === 'javascript'
-        ? [
-            'const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'switch', 'case',
-            'break', 'continue', 'class', 'extends', 'new', 'try', 'catch', 'finally', 'throw', 'import',
-            'from', 'export', 'default', 'async', 'await', 'typeof', 'instanceof', 'true', 'false', 'null',
-            'undefined',
-          ]
-        : normalizedLang === 'python'
-          ? [
-              'def', 'return', 'if', 'elif', 'else', 'for', 'while', 'break', 'continue', 'class', 'import',
-              'from', 'as', 'try', 'except', 'finally', 'raise', 'with', 'lambda', 'pass', 'True', 'False',
-              'None', 'async', 'await',
-            ]
-          : normalizedLang === 'json'
-            ? ['true', 'false', 'null']
-            : normalizedLang === 'bash'
-              ? ['if', 'then', 'fi', 'for', 'in', 'do', 'done', 'case', 'esac', 'while', 'until', 'function']
-              : null;
-
-      if (kw && kw.length) {
-        patterns.push({
-          type: 'keyword',
-          re: new RegExp(`\\b(?:${kw.map((k) => k.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')).join('|')})\\b`, 'y'),
-        });
-      }
-
-      let i = 0;
-      let out = '';
-      while (i < src.length) {
-        let matched = false;
-        for (const p of patterns) {
-          p.re.lastIndex = i;
-          const m = p.re.exec(src);
-          if (!m) continue;
-          out += wrap(p.type, m[0]);
-          i = p.re.lastIndex;
-          matched = true;
-          break;
-        }
-        if (!matched) {
-          out += escapeHtml(src[i]);
-          i += 1;
-        }
-      }
-      return out;
-    };
-
-    const updateCodeBlockPreview = (codeBlock) => {
-      if (!codeBlock) return;
-      const lang = (codeBlock.getAttribute('data-texure-code-lang') || 'text').trim();
-      const encoded = codeBlock.getAttribute('data-texure-code') || '';
-      const textarea = codeBlock.querySelector('textarea');
-      const code = encoded ? decodeURIComponent(encoded) : (textarea?.value || textarea?.textContent || '');
-      const codeEl = codeBlock.querySelector('.texure-code-preview code');
-      if (codeEl) codeEl.innerHTML = highlightCodeHtml(lang, code);
-    };
-
-    try {
-      const target = e?.target;
-      if (target && target.tagName) {
-        const tag = target.tagName.toLowerCase();
-        if ((tag === 'textarea' || tag === 'select') && target.closest) {
-          const codeBlock = target.closest('.texure-codeblock');
-          if (codeBlock) {
-            if (tag === 'textarea') {
-              autoGrowCodeTextarea(target);
-              const text = String(target.value || '');
-              codeBlock.setAttribute('data-texure-code', encodeURIComponent(text));
-              updateCodeBlockPreview(codeBlock);
-            } else if (tag === 'select') {
-              codeBlock.setAttribute('data-texure-code-lang', String(target.value || 'text'));
-              updateCodeBlockPreview(codeBlock);
-            }
-          }
-        }
-      }
-    } catch { /* ignore */ }
+    const target = e?.target;
+    const codeBlock = target?.closest?.('.texure-codeblock');
+    if (codeBlock && target.matches('textarea')) {
+      target.rows = target.value.split('\n').length;
+      codeBlock.setAttribute('data-texure-code', encodeURIComponent(target.value.toWellFormed()));
+    } else if (codeBlock && target.matches('select')) {
+      codeBlock.setAttribute('data-texure-code-lang', target.value);
+    }
     const currentHtml = visualEditorRef.current.innerHTML;
     const isEditingMath = !!visualEditorRef.current.querySelector('.math-inline input, .math-block textarea');
     const isEditingCode = !!visualEditorRef.current.querySelector('.texure-codeblock textarea');
@@ -700,12 +587,11 @@ function Editor({ initialWorkspace }) {
       visualEditorRef.current.innerHTML = maybeClean;
     }
     const bodyContent = htmlToLatex(maybeClean === currentHtml ? visualEditorRef.current : maybeClean);
-    const preambleMatch = latexCodeRef.current.match(/([\s\S]*?\\begin{document})/);
-    const endMatch = latexCodeRef.current.match(/(\\end{document}[\s\S]*)/);
-    const preamble = preambleMatch ? preambleMatch[1] : "\\documentclass{article}\n\\begin{document}";
-    const end = endMatch ? endMatch[1] : "\\end{document}";
+    const documentParts = splitLatexDocument(latexCodeRef.current);
+    const preamble = documentParts.preamble || "\\documentclass{article}\n\\begin{document}";
+    const end = documentParts.end || "\\end{document}";
     const requiredPkgs = inferRequiredPackages(bodyContent);
-    const managedPreamble = ensureUsePackagesInPreamble(preamble, requiredPkgs);
+    const managedPreamble = ensureListingPreamble(ensureUsePackagesInPreamble(preamble, requiredPkgs), bodyContent);
     setLatexCode(`${managedPreamble}\n\n${bodyContent}\n\n${end}`);
     const native = e?.nativeEvent || e;
     if (!native?.isComposing) recordVisualChange(visualEditorRef.current, native?.inputType);
@@ -793,49 +679,72 @@ function Editor({ initialWorkspace }) {
     }
   };
 
-  const handleVisualScroll = (e) => {
-    const target = e?.target;
-    if (!target || !target.tagName) return;
-    const tag = target.tagName.toLowerCase();
-    if (tag !== 'textarea' || !target.closest) return;
-    const codeBlock = target.closest('.texure-codeblock');
-    if (!codeBlock) return;
-    const pre = codeBlock.querySelector('.texure-code-preview');
-    if (!pre) return;
-    try {
-      pre.scrollTop = target.scrollTop;
-      pre.scrollLeft = target.scrollLeft;
-    } catch { /* ignore */ }
+  const deleteCodeBlockAtSelection = (event, backward) => {
+    const root = visualEditorRef.current;
+    const sel = window.getSelection();
+    const range = sel.rangeCount ? sel.getRangeAt(0) : null;
+    const block = codeBlockToDelete(root, event.target, range, backward);
+    if (!block) return false;
+    event.preventDefault();
+    const history = visualHistoryRef.current;
+    if (history.base?.root === root) history.base.selection = captureVisualSelection(root);
+    const caret = event.target === root && range.collapsed ? range : document.createRange();
+    if (caret !== range) {
+      caret.setStartBefore(block);
+      caret.collapse(true);
+    }
+    block.remove();
+    root.focus();
+    sel.removeAllRanges();
+    sel.addRange(caret);
+    handleVisualInput();
+    return true;
   };
 
   const handleVisualKeyDown = (e) => {
     try {
       if (!e || !e.key) return;
       const target = e.target;
+      if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.nativeEvent?.isComposing && e.keyCode !== 229) {
+        if (e.key.startsWith('Arrow') && moveAcrossCodeBlock(visualEditorRef.current, target, e.key)) {
+          e.preventDefault();
+          return;
+        }
+        if (e.key === 'Escape' && target.matches('.texure-codeblock textarea')) {
+          e.preventDefault();
+          target.closest('.texure-codeblock').focus();
+          return;
+        }
+        if (e.key === 'Enter' && target.matches('.texure-codeblock')) {
+          e.preventDefault();
+          target.querySelector('textarea')?.focus();
+          return;
+        }
+        if ((e.key === 'Backspace' || e.key === 'Delete') && deleteCodeBlockAtSelection(e, e.key === 'Backspace')) return;
+      }
 
-      const shortcut = String(e.key).toLowerCase();
-      if ((e.metaKey || e.ctrlKey) && !e.altKey &&
-          (shortcut === 'z' || (shortcut === 'y' && e.ctrlKey && !e.metaKey))) {
-        if (e.isComposing || e.keyCode === 229) return;
-        const tag = String(target?.tagName || '').toLowerCase();
-        if (tag === 'input' || tag === 'select' ||
-            (tag === 'textarea' && !target.closest?.('.texure-codeblock'))) return;
+      const command = visualShortcut(e.nativeEvent);
+      if (command) {
+        const history = command === 'undo' || command === 'redo';
+        if (target !== e.currentTarget && !(history && target.matches('.texure-codeblock, .texure-codeblock textarea'))) return;
         e.preventDefault();
-        runVisualHistory(shortcut === 'y' || e.shiftKey ? 'redo' : 'undo');
+        if (history) runVisualHistory(command);
+        else if (!e.repeat) {
+          if (command === 'inlineCode') {
+            toggleInlineCodeMark();
+            syncVisualFormatting();
+          } else {
+            execCmd(command);
+          }
+        }
         return;
       }
 
-      // Notion-like shortcut: Cmd/Ctrl+E toggles inline code.
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && String(e.key).toLowerCase() === 'e') {
-        e.preventDefault();
-        toggleInlineCodeMark();
-        syncVisualFormatting();
-        return;
-      }
+      if (target.matches('.texure-codeblock')) return;
 
       // If inline-code is armed and user types a printable key, create code on the fly.
       if (
-        inlineCodeArmedRef.current &&
+        target === e.currentTarget && inlineCodeArmedRef.current &&
         e.key &&
         e.key.length === 1 &&
         !e.metaKey &&
@@ -951,14 +860,6 @@ function Editor({ initialWorkspace }) {
             textarea.setSelectionRange(replaceStart, replaceStart + replacement.length);
           }
 
-          codeBlock.setAttribute('data-texure-code', encodeURIComponent(String(textarea.value || '')));
-          try {
-            const pre = codeBlock.querySelector('.texure-code-preview');
-            if (pre) {
-              pre.scrollTop = textarea.scrollTop;
-              pre.scrollLeft = textarea.scrollLeft;
-            }
-          } catch { /* ignore */ }
           handleVisualInput({ target: textarea });
           return;
         }
@@ -1271,6 +1172,13 @@ function Editor({ initialWorkspace }) {
       let monoSelection = false;
       const anchor = window.getSelection()?.anchorNode;
       const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement;
+      const inProse = document.activeElement === visualEditorRef.current && visualEditorRef.current?.contains(el) &&
+        !el.closest('[contenteditable="false"]');
+      const bold = Boolean(inProse && document.queryCommandState('bold'));
+      const italic = Boolean(inProse && document.queryCommandState('italic'));
+      const underline = Boolean(inProse && document.queryCommandState('underline'));
+      setSelectionMarks(prev => prev.bold === bold && prev.italic === italic && prev.underline === underline
+        ? prev : { bold, italic, underline });
       if (el && visualEditorRef.current?.contains(el) && !el.closest('[contenteditable="false"]')) {
         const style = getComputedStyle(el);
         const family = style.fontFamily.includes('monospace') ? 'mono' : style.fontFamily.includes('sans-serif') ? 'sans' : 'serif';
@@ -1471,6 +1379,7 @@ function Editor({ initialWorkspace }) {
 
   const handleVisualPaste = (e) => {
     try {
+      if (e.target.matches('.texure-codeblock textarea')) return;
       const html = e.clipboardData?.getData('text/html');
       const text = e.clipboardData?.getData('text/plain');
       if (!html && !text) return;
@@ -1553,6 +1462,15 @@ function Editor({ initialWorkspace }) {
       return;
     }
     ensureVisualEditorSelection();
+    const textStyle = command === 'bold' || command === 'italic' || command === 'underline';
+    const typingStyle = textStyle && window.getSelection()?.isCollapsed;
+    if (textStyle) {
+      breakVisualHistoryGroup();
+      // selectionchange may still be queued when the keyboard shortcut runs.
+      const root = visualEditorRef.current;
+      const base = visualHistoryRef.current.base;
+      if (base?.root === root) base.selection = captureVisualSelection(root);
+    }
     let changed = false;
     if (command === 'insertHTML') {
       const html = String(value ?? '');
@@ -1613,7 +1531,8 @@ function Editor({ initialWorkspace }) {
     }
     if (changed) {
       if (visualEditorRef.current) visualEditorRef.current.focus();
-      handleVisualInput();
+      if (typingStyle) syncVisualFormatting();
+      else handleVisualInput();
     }
   };
 
@@ -1772,19 +1691,6 @@ function Editor({ initialWorkspace }) {
       if (scrollEl) scrollEl.removeEventListener('scroll', onUpdate);
     };
   }, [imageOverlayTick, activeTab, visualZoom]);
-
-  useEffect(() => {
-    const root = visualEditorRef.current;
-    if (!root) return;
-    const textareas = Array.from(root.querySelectorAll('.texure-codeblock textarea'));
-    for (const ta of textareas) {
-      try {
-        ta.style.height = 'auto';
-        ta.style.overflowY = 'hidden';
-        ta.style.height = `${Math.max(120, ta.scrollHeight || 120)}px`;
-      } catch { /* ignore */ }
-    }
-  }, [htmlContent, activeTab, splitPreviewMode]);
 
   const imageTransformRef = useRef(null);
 
@@ -2307,43 +2213,7 @@ function Editor({ initialWorkspace }) {
     if (mode === 'block') {
       restoreEditorSelection();
       const id = "code-temp-" + Date.now();
-      const safeLang = escapeHtml('text');
-      const code = String(selected || '');
-      const encoded = encodeURIComponent(code);
-      const langs = [
-        'text',
-        'javascript',
-        'typescript',
-        'python',
-        'java',
-        'c',
-        'cpp',
-        'csharp',
-        'go',
-        'rust',
-        'bash',
-        'json',
-        'yaml',
-        'html',
-        'css',
-        'latex',
-      ];
-      const options = langs.map((l) => `<option value="${escapeHtml(l)}"${l === 'text' ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('');
-      const block = [
-        `<div data-texure-temp-id="${id}" class="texure-codeblock not-prose my-4 border border-slate-200 rounded-lg overflow-hidden bg-slate-50" contenteditable="false" data-texure-code-lang="${safeLang}" data-texure-code="${encoded}">`,
-        `  <div class="flex items-center gap-2 px-2 py-1 bg-white border-b border-slate-200">`,
-        `    <select class="texure-code-lang text-xs font-medium text-slate-700 px-2 py-1 rounded border border-slate-200 bg-white">`,
-        `      ${options}`,
-        `    </select>`,
-        `    <span class="text-[11px] text-slate-500">Code</span>`,
-        `  </div>`,
-        `  <div class="relative">`,
-        `    <pre class="texure-code-preview absolute inset-0 m-0 p-3 overflow-auto font-mono text-sm leading-5 whitespace-pre text-slate-800 pointer-events-none select-none" aria-hidden="true"><code class="whitespace-pre">${escapeHtml(code)}</code></pre>`,
-        `    <textarea class="texure-code-input relative z-10 w-full min-h-[120px] p-3 font-mono text-sm leading-5 bg-transparent text-transparent caret-slate-800 focus:outline-none resize-none overflow-auto" spellcheck="false">${escapeHtml(code)}</textarea>`,
-        `  </div>`,
-        `</div><p><br></p>`,
-      ].join('\n');
-
+      const block = buildCodeBlockHtml('text', selected, [], id) + '<p><br></p>';
       execCmd('insertHTML', block);
       setTimeout(() => {
         const el = visualEditorRef.current?.querySelector(`[data-texure-temp-id="${id}"]`);
@@ -3076,6 +2946,7 @@ function Editor({ initialWorkspace }) {
               enableVisualTopbar={ENABLE_VISUAL_TOPBAR}
               isMathActive={isMathActive}
               isInlineCodeActive={isInlineCodeActive}
+              selectionMarks={selectionMarks}
               selectionFont={selectionFont}
               katexLoaded
               zoom={visualZoom}
@@ -3123,12 +2994,10 @@ function Editor({ initialWorkspace }) {
                   onKeyDown={handleVisualKeyDown}
                   onKeyUp={handleVisualSelectionChange}
                   onMouseUp={handleVisualSelectionChange}
-                  onScroll={handleVisualScroll}
                   onPaste={handleVisualPaste}
                   onDragOver={handleVisualDragOver}
                   onDrop={handleVisualDrop}
                   style={{ outline: 'none', transform: `scale(${visualZoom})`, transformOrigin: 'top center' }}
-                  dangerouslySetInnerHTML={{ __html: htmlContent }}
                 />
               </div>
             </div>

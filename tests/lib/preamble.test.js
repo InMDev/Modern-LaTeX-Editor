@@ -2,9 +2,22 @@ import { describe, it, expect } from 'vitest';
 import {
   inferRequiredPackages,
   ensureUsePackagesInPreamble,
+  ensureListingPreamble,
 } from '../../src/lib/preamble';
 
 describe('preamble helpers', () => {
+  it('adds only missing listing defaults and language drivers', () => {
+    const start = '% \\usepackage{listings} \\lstset{frame=single}\n\\begin{document}';
+    const body = '\\begin{lstlisting}[language=TypeScript]\n\\includegraphics{sample}\n\\end{lstlisting}';
+    const out = ensureListingPreamble(start, body + '\n' + body);
+    expect(inferRequiredPackages(body)).toEqual(['listings']);
+    expect(out).toContain('\n\\usepackage{listings}\n\\lstset{basicstyle=\\ttfamily');
+    expect(out.match(/\\lstdefinelanguage\{TypeScript\}/g)).toHaveLength(1);
+    expect(ensureListingPreamble(out, body)).toBe(out);
+
+    const custom = '\\usepackage{xcolor,listings}\n\\lstdefinelanguage{TypeScript}{morekeywords={let}}\n\\lstset{numbers=left}\n\\begin{document}';
+    expect(ensureListingPreamble(custom, body)).toBe(custom);
+  });
   it('inferRequiredPackages returns an empty array when nothing is detected', () => {
     expect(inferRequiredPackages(null)).toEqual([]);
     expect(inferRequiredPackages('')).toEqual([]);
