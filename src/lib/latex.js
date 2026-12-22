@@ -142,7 +142,7 @@ const codeSpanAt = (spans, k) => {
   }
   return undefined;
 };
-const findLeftskipEnd = (s, open, spans) => {
+const findScopedGroupEnd = (s, open, spans) => {
   let depth = 0;
   for (let k = open; k < s.length; k += 1) {
     const span = codeSpanAt(spans, k);
@@ -157,6 +157,44 @@ const findLeftskipEnd = (s, open, spans) => {
   }
   return -1;
 };
+const FOOTNOTE_HEAD = /^\\footnote\s*(?:\[(\d+)\]\s*)?\{/;
+export const buildFootnoteHtml = (command) =>
+  `<input type="button" class="texure-footnote" contenteditable="false" data-texure-latex="${escapeHtml(command)}">`;
+
+export function numberFootnotes(root) {
+  let automatic = 0;
+  for (const marker of root.querySelectorAll('input.texure-footnote')) {
+    const head = FOOTNOTE_HEAD.exec(marker.getAttribute('data-texure-latex'));
+    const number = head?.[1] ?? String(++automatic);
+    if (marker.value !== number) marker.value = number;
+    marker.setAttribute('aria-label', `Edit footnote ${number}`);
+  }
+}
+
+function findFootnotes(source, spans) {
+  const ranges = [];
+  const commands = /\\(?:\\|footnote\s*(?:\[\d+\]\s*)?\{)/g;
+  let match;
+  while ((match = commands.exec(source))) {
+    if (match[0] === '\\\\' || codeSpanAt(spans, match.index)) continue;
+    const end = findScopedGroupEnd(source, commands.lastIndex - 1, spans);
+    if (end < 0) break;
+    ranges.push([match.index, end + 1]);
+    commands.lastIndex = end + 1;
+  }
+  return ranges;
+}
+
+// The dialog offers plain text for escaped prose and preserves authored LaTeX in formatted notes.
+export function readFootnote(command) {
+  const head = FOOTNOTE_HEAD.exec(command);
+  if (!head || findScopedGroupEnd(command, head[0].length - 1, findCodeSpans(command)) !== command.length - 1) return null;
+  const body = command.slice(head[0].length, -1);
+  const plain = unescapeLatex(body);
+  const raw = escapeLatex(plain) !== body;
+  return { prefix: head[0], text: raw ? body : plain, raw };
+}
+
 // The innermost alignment environment open at `at`, outside code spans.
 const ALIGN_ENV_TAG_RE = /\\(begin|end)\{(flushleft|center|flushright|justify)\}/g;
 const enclosingAlignEnv = (s, at, spans) => {
@@ -171,20 +209,22 @@ const enclosingAlignEnv = (s, at, spans) => {
 // An unbalanced group is left as literal text rather than guessing where it ends.
 const replaceLeftskipGroups = (input, render) => {
   const s = String(input || '');
+  if (!s.includes('\\leftskip')) return s;
   const spans = findCodeSpans(s);
+  const notes = findFootnotes(s, spans);
   // Local regex: render() recurses into this function.
   const head = /\{\\(?:leftskip\s*=|advance\\leftskip\s+by)\s*([^}]+?)\\relax/g;
   let out = '';
   let last = 0;
   let m;
   while ((m = head.exec(s))) {
-    const inCode = codeSpanAt(spans, m.index);
+    const inCode = codeSpanAt(spans, m.index) || codeSpanAt(notes, m.index);
     if (inCode) { head.lastIndex = inCode[1]; continue; }
     // An odd run of backslashes escapes the brace (`\{`); an even run is line breaks before a real group.
     let slashes = 0;
     while (s[m.index - 1 - slashes] === '\\') slashes += 1;
     if (slashes % 2) continue;
-    const end = findLeftskipEnd(s, m.index, spans);
+    const end = findScopedGroupEnd(s, m.index, spans);
     if (end < 0) continue;
     const body = s.slice(head.lastIndex, end);
     const par = body.match(/\\par\s*$/);
@@ -426,6 +466,15 @@ const convertLatexSegments = (input) => {
     return indent(segments.map((seg) => seg.html).join(''));
   };
   content = replaceLeftskipGroups(content, renderLeftskip);
+  if (content.includes('\\footnote')) {
+    const pieces = [];
+    let last = 0;
+    for (const [from, to] of findFootnotes(content, findCodeSpans(content))) {
+      pieces.push(content.slice(last, from), protect(buildFootnoteHtml(content.slice(from, to))));
+      last = to;
+    }
+    content = pieces.join('') + content.slice(last);
+  }
   content = content
     .replace(CODE_ENVIRONMENT_RE, (source, environment, body) => {
       let language = 'text';

@@ -9,6 +9,7 @@ import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
 import {
   Code, Download, NotebookPen, Image as ImageIcon, Minus, X, FileUp, Save, ImagePlus, RotateCw, Settings, History
 } from 'lucide-react';
+import FootnoteDialog from './features/documents/FootnoteDialog';
 import RibbonToolbar from './features/Toolbar/RibbonToolbar';
 import DropdownMenu from './features/Toolbar/DropdownMenu';
 import LatexSourceEditor from './features/source/LatexSourceEditor';
@@ -20,6 +21,9 @@ import {
   splitLatexDocument,
   latexToHtml,
   buildCodeBlockHtml,
+  buildFootnoteHtml,
+  numberFootnotes,
+  readFootnote,
   htmlToLatex,
   summarizeLatexLog,
   compileWithWasmLatex,
@@ -126,6 +130,7 @@ function Editor({ initialWorkspace }) {
   const [imageImportOpen, setImageImportOpen] = useState(false);
   const [imageImportUrl, setImageImportUrl] = useState('');
   const [imageImportBusy, setImageImportBusy] = useState(false);
+  const [footnote, setFootnote] = useState(null);
   const [spacingInsertOpen, setSpacingInsertOpen] = useState(false);
   const [spacingInsertMode, setSpacingInsertMode] = useState('hspace'); // hspace | vspace
   const [spacingInsertLen, setSpacingInsertLen] = useState('1em');
@@ -168,7 +173,10 @@ function Editor({ initialWorkspace }) {
     setActiveFilePath('');
     const html = sanitizeEditorHtml(latexToHtml(doc.source));
     setHtmlContent(html);
-    if (visualEditorRef.current) visualEditorRef.current.innerHTML = html;
+    if (visualEditorRef.current) {
+      visualEditorRef.current.innerHTML = html;
+      numberFootnotes(visualEditorRef.current);
+    }
     resetVisualHistory(visualEditorRef.current);
     clearImageSelection();
   };
@@ -258,7 +266,10 @@ function Editor({ initialWorkspace }) {
     if (!root || root.innerHTML !== newHtml) {
       setHtmlContent(newHtml);
       // Write once so a code field focused during a source rebuild keeps its caret.
-      if (root) root.innerHTML = newHtml;
+      if (root) {
+        root.innerHTML = newHtml;
+        numberFootnotes(root);
+      }
     }
     resetVisualHistory(root);
     syncVisualFormatting();
@@ -567,6 +578,7 @@ function Editor({ initialWorkspace }) {
     if (selectionMarkedRef.current) return;
     lastSource.current = 'visual'; 
     cleanupEmptyInlineCode();
+    numberFootnotes(visualEditorRef.current);
     syncVisualFormatting();
 
     const target = e?.target;
@@ -705,6 +717,7 @@ function Editor({ initialWorkspace }) {
     try {
       if (!e || !e.key) return;
       const target = e.target;
+      if (target.matches('input.texure-footnote')) return;
       if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.nativeEvent?.isComposing && e.keyCode !== 229) {
         if (e.key.startsWith('Arrow') && moveAcrossCodeBlock(visualEditorRef.current, target, e.key)) {
           e.preventDefault();
@@ -1377,6 +1390,25 @@ function Editor({ initialWorkspace }) {
     return null;
   };
 
+  const copyWithFootnotes = (event) => {
+    // Native rich-text copy drops form controls, including the footnote and its source.
+    const selection = window.getSelection();
+    if (event.target.matches('input, textarea, select') ||
+        !event.clipboardData || !selection?.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
+    const contents = document.createElement('div');
+    contents.append(range.cloneContents());
+    if (!contents.querySelector('input.texure-footnote')) return;
+    event.clipboardData.setData('text/html', contents.innerHTML);
+    event.clipboardData.setData('text/plain', htmlToLatex(contents));
+    event.preventDefault();
+    if (event.type === 'cut') {
+      range.deleteContents();
+      handleVisualInput();
+    }
+  };
+
   const handleVisualPaste = (e) => {
     try {
       if (e.target.matches('.texure-codeblock textarea')) return;
@@ -1884,6 +1916,11 @@ function Editor({ initialWorkspace }) {
     if (!editor) return;
 
     const handleClick = (e) => {
+      if (e.target.matches('input.texure-footnote')) {
+        const note = readFootnote(e.target.dataset.texureLatex || '');
+        if (note) setFootnote({ ...note, marker: e.target });
+        return;
+      }
       const mathEl = e.target.closest('.math-inline, .math-block');
       if (mathEl) {
         clearImageSelection();
@@ -2186,6 +2223,31 @@ function Editor({ initialWorkspace }) {
     } else {
         insertMathElement(false, cmd);
     }
+  };
+
+  const openFootnote = () => {
+    if (!ensureVisualEditorSelection()) return;
+    const range = window.getSelection().getRangeAt(0).cloneRange();
+    setFootnote({ ...readFootnote('\\footnote{}'), range });
+  };
+
+  const saveFootnote = (command) => {
+    const { marker, range } = footnote;
+    const root = visualEditorRef.current;
+    setFootnote(null);
+    if (!root?.contains(marker || range.commonAncestorContainer)) return;
+    breakVisualHistoryGroup();
+    if (marker) {
+      marker.dataset.texureLatex = command;
+    } else {
+      root.focus();
+      range.collapse(false);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      insertHtmlAtSelection(buildFootnoteHtml(command));
+    }
+    handleVisualInput();
   };
 
   const insertMathElement = (isBlock, initialContent = '') => {
@@ -2729,6 +2791,7 @@ function Editor({ initialWorkspace }) {
 
   return (
     <React.Fragment>
+    {footnote && <FootnoteDialog note={footnote} onSave={saveFootnote} onCancel={() => setFootnote(null)} />}
     {historyOpen && <HistoryDialog draft={documents.workspace?.draft} versions={documents.workspace?.versions || []} current={{ name: docName, source: latexCode }} busy={documentBusy || documents.pending} problem={documents.problem}
       onClose={() => { setHistoryOpen(false); documents.clearProblem(); }} onSave={() => runDocumentAction(documents.snapshot)}
       onRestore={(version) => runDocumentAction(async () => {
@@ -2965,6 +3028,7 @@ function Editor({ initialWorkspace }) {
 	                insertHSpace: () => openSpacingInsert('hspace'),
                 insertVSpace: () => openSpacingInsert('vspace'),
                 insertNewPage,
+                insertFootnote: openFootnote,
               }}
             />
 
@@ -2994,6 +3058,8 @@ function Editor({ initialWorkspace }) {
                   onKeyDown={handleVisualKeyDown}
                   onKeyUp={handleVisualSelectionChange}
                   onMouseUp={handleVisualSelectionChange}
+                  onCopy={copyWithFootnotes}
+                  onCut={copyWithFootnotes}
                   onPaste={handleVisualPaste}
                   onDragOver={handleVisualDragOver}
                   onDrop={handleVisualDrop}

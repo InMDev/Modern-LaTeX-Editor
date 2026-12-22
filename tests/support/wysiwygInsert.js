@@ -24,6 +24,7 @@ export const equationPanel = (page) => page.getByRole('tabpanel', { name: 'Equat
 export const literal = (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 
 export const insertButtons = {
+  footnote: 'Insert footnote',
   inlineEquation: /^Inline Equation/,
   displayEquation: /^Display Equation/,
   inlineCode: 'Inline Code',
