@@ -3,6 +3,7 @@ import katex from 'katex';
 import { DEFAULT_LATEX } from './constants/math';
 import { formatInlineSelection } from './lib/formatInlineSelection';
 import { spreadsheetRows, spreadsheetHtml } from './lib/spreadsheet';
+import { slashCommandRange, matchSlashCommands } from './lib/slashCommands';
 import { visualShortcut } from './lib/visualShortcuts';
 import { formatListSelection, rangeSelectsBlockContent } from './lib/formatList';
 import { codeBlockToDelete, moveAcrossCodeBlock } from './lib/codeBlockEditing';
@@ -114,6 +115,7 @@ function Editor({ initialWorkspace }) {
   const [selectionFont, setSelectionFont] = useState(null);
   const [isMathActive, setIsMathActive] = useState(false);
   const [activeMathInput, setActiveMathInput] = useState(null);
+  const [slashMenu, setSlashMenu] = useState(null);
   const [visualZoom, setVisualZoom] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
@@ -726,11 +728,90 @@ function Editor({ initialWorkspace }) {
     return true;
   };
 
+  const slashMenuPosition = (selection) => {
+    const rect = selection.getRangeAt(0).getBoundingClientRect();
+    return {
+      top: Math.max(4, Math.min(rect.bottom + 4, window.innerHeight - 120)),
+      left: Math.max(4, Math.min(rect.left, window.innerWidth - 168)),
+    };
+  };
+
+  const updateSlashMenu = (e) => {
+    const event = e.nativeEvent;
+    if (!slashMenu && (event.inputType !== 'insertText' || event.data !== '/')) return;
+    const root = visualEditorRef.current;
+    const selection = window.getSelection();
+    const command = e.target === root && !event.isComposing && !inlineCodeArmedRef.current &&
+      slashCommandRange(root, selection);
+    const options = command && matchSlashCommands(command.query);
+    if (!command || (slashMenu && command.block !== slashMenu.block)) {
+      setSlashMenu(null);
+      return;
+    }
+    setSlashMenu({ options, block: command.block, index: 0, ...slashMenuPosition(selection) });
+  };
+
+  const chooseSlashCommand = (name) => {
+    setSlashMenu(null);
+    const selection = window.getSelection();
+    const command = slashCommandRange(visualEditorRef.current, selection);
+    if (!command || command.block !== slashMenu?.block || !matchSlashCommands(command.query).includes(name)) return;
+    command.prefix.deleteContents();
+    selection.removeAllRanges();
+    selection.addRange(command.prefix);
+    saveEditorSelection();
+    if (name === 'Equation') insertMathElement(true);
+    if (name === 'Code block') openCodeInsert('block');
+    if (name === 'Page break') insertNewPage();
+  };
+
+  const slashOpen = Boolean(slashMenu?.options.length);
+  const slashActive = Boolean(slashMenu);
+  useEffect(() => {
+    if (!slashActive) return;
+    const dismiss = () => setSlashMenu(null);
+    const reposition = () => {
+      const selection = window.getSelection();
+      if (!slashCommandRange(visualEditorRef.current, selection)) return dismiss();
+      const position = slashMenuPosition(selection);
+      setSlashMenu(current => current && { ...current, ...position });
+    };
+    const outside = (event) => {
+      if (!event.target.closest('#texure-slash-menu')) dismiss();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    window.addEventListener('resize', reposition);
+    document.addEventListener('scroll', reposition, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('resize', reposition);
+      document.removeEventListener('scroll', reposition, true);
+    };
+  }, [slashActive]);
+
   const handleVisualKeyDown = (e) => {
     try {
       if (!e || !e.key) return;
       const target = e.target;
       if (target.matches('input.texure-footnote')) return;
+      if (slashMenu && target === e.currentTarget) {
+        const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229;
+        if (plain && slashOpen && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+          e.preventDefault();
+          const count = slashMenu.options.length;
+          const step = e.key === 'ArrowUp' ? -1 : 1;
+          setSlashMenu({ ...slashMenu, index: (slashMenu.index + step + count) % count });
+          return;
+        }
+        if (plain && ((slashOpen && e.key === 'Enter') || e.key === 'Escape')) {
+          e.preventDefault();
+          if (e.key === 'Enter') chooseSlashCommand(slashMenu.options[slashMenu.index]);
+          else setSlashMenu(null);
+          return;
+        }
+        const editsQuery = e.key === 'Shift' || e.key === 'Backspace' || e.key === 'Delete' || e.key.length === 1;
+        if (!editsQuery || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) setSlashMenu(null);
+      }
       if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.nativeEvent?.isComposing && e.keyCode !== 229) {
         if (e.key.startsWith('Arrow') && moveAcrossCodeBlock(visualEditorRef.current, target, e.key)) {
           e.preventDefault();
@@ -3103,11 +3184,18 @@ function Editor({ initialWorkspace }) {
                   "
                   contentEditable
                   ref={visualEditorRef}
+                  role="textbox"
+                  aria-label="Visual editor"
+                  aria-multiline="true"
+                  aria-autocomplete="list"
+                  aria-controls={slashOpen ? 'texure-slash-menu' : undefined}
+                  aria-activedescendant={slashOpen ? 'slash-option-' + slashMenu.index : undefined}
+                  onBlur={() => setSlashMenu(null)}
                   onFocus={(e) => {
                     if (e.target === e.currentTarget) document.execCommand('defaultParagraphSeparator', false, 'p');
                   }}
                   onBeforeInput={handleVisualBeforeInput}
-                  onInput={handleVisualInput}
+                  onInput={(event) => { handleVisualInput(event); updateSlashMenu(event); }}
                   onKeyDown={handleVisualKeyDown}
                   onKeyUp={handleVisualSelectionChange}
                   onMouseUp={handleVisualSelectionChange}
@@ -3118,6 +3206,20 @@ function Editor({ initialWorkspace }) {
                   onDrop={handleVisualDrop}
                   style={{ outline: 'none', transform: `scale(${visualZoom})`, transformOrigin: 'top center' }}
                 />
+                {slashOpen && (
+                  <div id="texure-slash-menu" role="listbox" aria-label="Insert block"
+                    className="fixed z-50 w-40 rounded-md border border-slate-300 bg-white p-1 shadow-lg"
+                    style={{ top: slashMenu.top, left: slashMenu.left }}>
+                    {slashMenu.options.map((name, index) => (
+                      <button key={name} type="button" role="option" id={'slash-option-' + index}
+                        aria-selected={index === slashMenu.index} tabIndex={-1}
+                        className="block w-full rounded px-3 py-1.5 text-left text-sm hover:bg-slate-100 aria-selected:bg-blue-100"
+                        onMouseDown={event => event.preventDefault()} onClick={() => chooseSlashCommand(name)}>
+                        {name}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
