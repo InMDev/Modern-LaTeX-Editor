@@ -1,9 +1,10 @@
+import columnStyles from './multicols.css?inline';
 import katex from 'katex';
 import { latexToHtml, numberFootnotes, readFootnote } from './latex';
 import { sanitizeEditorHtml } from './sanitize';
 import { getImageRecord } from './idb';
 
-const readerStyles = `
+const readerStyles = columnStyles + `
 body { max-width: 72ch; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.6 system-ui, sans-serif; overflow-wrap: anywhere; }
 pre, code, td { white-space: pre-wrap; tab-size: 4; }
 table { border-collapse: collapse; }
@@ -109,11 +110,13 @@ async function readingContent(source, result, notes) {
   }
   await Promise.all(Array.from(content.querySelectorAll('img'), embedImage));
   for (const element of content.querySelectorAll('*')) {
+    const columnClass = ['texure-columns', 'texure-column-break'].find(name => element.classList.contains(name));
     for (const attribute of Array.from(element.attributes)) {
       if (/^(?:data-|aria-|class$|title$|role$|tabindex$|contenteditable$)/.test(attribute.name)) {
         element.removeAttribute(attribute.name);
       }
     }
+    if (columnClass) element.className = columnClass;
   }
 
   return content;

@@ -1,7 +1,7 @@
 import { escapeLatex, splitLatexDocument } from '../../lib/latex';
 import { CODE_ENVIRONMENT_RE, listingOptions, parseListing } from '../../lib/codeBlock';
 import { mapCustomLatex } from '../../lib/customLatex';
-import { ensureListingPreamble } from '../../lib/preamble';
+import { ensureListingPreamble, ensureUsePackagesInPreamble } from '../../lib/preamble';
 
 const normalizeProse = (out) => {
   // Avoid xcolor errors when "transparent" is accidentally used as a color name.
@@ -63,11 +63,15 @@ export const normalizeLatexForPdf = (input) => {
   let longest = 0;
   for (const run of source.matchAll(/\uE002+/g)) longest = Math.max(longest, run[0].length);
   const prefix = `\uE003${'\uE002'.repeat(longest + 1)}\uE003`;
-  const masked = mapCustomLatex(document.body, (prose) => prose, (custom) => {
+  let needsMulticol = false;
+  const masked = mapCustomLatex(document.body, (prose) => prose, (custom, _block, kind) => {
+    if (kind === 'columns-open') needsMulticol = true;
     parts.push(custom);
     return `${prefix}${parts.length - 1}${prefix}`;
   });
-  const normalized = normalizeListings(document.preamble + masked + document.end);
+  const preambleForPdf = needsMulticol && document.preamble
+    ? ensureUsePackagesInPreamble(document.preamble, ['multicol']) : document.preamble;
+  const normalized = normalizeListings(preambleForPdf + masked + document.end);
   const out = parts.length ? normalized.replace(new RegExp(prefix + '(\\d+)' + prefix, 'g'), (_, id) => parts[id]) : normalized;
   if (!out.includes('\\begin{lstlisting}')) return out;
   const { preamble, body, end } = splitLatexDocument(out);
