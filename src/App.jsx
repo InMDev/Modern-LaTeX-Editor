@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import katex from 'katex';
 import { DEFAULT_LATEX } from './constants/math';
+import { formatInlineSelection } from './lib/formatInlineSelection';
+import { formatListSelection, rangeSelectsBlockContent } from './lib/formatList';
 import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
 import {
   Code, Download, Type, NotebookPen, Image as ImageIcon, Minus, SquareTerminal, X, FileUp, Save, ImagePlus, RotateCw, Settings, History
@@ -67,10 +69,19 @@ export default function LiveLatexEditor() {
   const visualEditorRef = useRef(null);
   const visualScrollRef = useRef(null);
   const lastSource = useRef(null); 
+  const lastVisualSync = useRef({ root: null, latex: null });
   const texureImageUrlCache = useRef(new Map());
   const savedSelectionRef = useRef(null);
   const inlineCodeArmedRef = useRef(false);
+  const selectionMarkedRef = useRef(false);
+  const mathControlWordEndRef = useRef(null);
+  const visualHistoryRef = useRef({ undo: [], redo: [], base: null, group: null, restoring: false });
+  const runVisualHistoryRef = useRef(() => false);
+  // The value React last wrote into the source textarea. Native undo steps
+  // recorded before that write no longer match the text, so they must not run.
+  const sourceFenceRef = useRef({ value: DEFAULT_LATEX, userValue: DEFAULT_LATEX, redoable: 0 });
   const [isInlineCodeActive, setIsInlineCodeActive] = useState(false);
+  const [selectionFont, setSelectionFont] = useState(null);
   const [isMathActive, setIsMathActive] = useState(false);
   const [activeMathInput, setActiveMathInput] = useState(null);
   const [visualZoom, setVisualZoom] = useState(1);
@@ -139,6 +150,7 @@ export default function LiveLatexEditor() {
     const html = sanitizeEditorHtml(latexToHtml(doc.source));
     setHtmlContent(html);
     if (visualEditorRef.current) visualEditorRef.current.innerHTML = html;
+    resetVisualHistory(visualEditorRef.current);
     clearImageSelection();
   };
 
@@ -211,26 +223,309 @@ export default function LiveLatexEditor() {
 
   // Sync: LaTeX -> Visual
   useEffect(() => {
-    if (activeTab === 'visual') return;
-    if (lastSource.current === 'visual') {
-        lastSource.current = null; 
-        return;
+    const root = visualEditorRef.current;
+    const previous = lastVisualSync.current;
+    // Preserve the live DOM, selection and native undo history while the same
+    // visual surface remains mounted and its source has not changed externally.
+    if (root && root === previous.root &&
+        (lastSource.current === 'visual' || previous.latex === latexCode)) {
+      lastSource.current = null;
+      lastVisualSync.current = { root, latex: latexCode };
+      return;
     }
+    lastSource.current = null;
+    lastVisualSync.current = { root, latex: latexCode };
     const newHtml = sanitizeEditorHtml(latexToHtml(latexCode));
-    if (visualEditorRef.current && visualEditorRef.current.innerHTML !== newHtml) {
-        setHtmlContent(newHtml);
-        if (activeTab !== 'visual') {
-            visualEditorRef.current.innerHTML = newHtml;
-        }
+    if (!root || root.innerHTML !== newHtml) {
+      setHtmlContent(newHtml);
+      if (root) root.innerHTML = newHtml;
     }
-  }, [latexCode, activeTab]);
+    resetVisualHistory(root);
+  }, [latexCode, activeTab, splitPreviewMode]);
+
+  useEffect(() => {
+    const fence = sourceFenceRef.current;
+    if (latexCode === fence.userValue) return;
+    fence.value = latexCode;
+    fence.userValue = latexCode;
+    fence.redoable = 0;
+  }, [latexCode]);
+
+  useEffect(() => {
+    const isNativeHistoryField = (el) => {
+      const tag = String(el?.tagName || '').toLowerCase();
+      return tag === 'input' || tag === 'select' || (tag === 'textarea' && !el.closest('.texure-codeblock'));
+    };
+    const onBeforeInput = (ev) => {
+      if (ev.inputType !== 'historyUndo' && ev.inputType !== 'historyRedo') return;
+      const root = visualEditorRef.current;
+      const active = document.activeElement;
+      const target = ev.target;
+      if (root && root.contains(active) && !isNativeHistoryField(active)) {
+        ev.preventDefault();
+        runVisualHistoryRef.current(ev.inputType === 'historyUndo' ? 'undo' : 'redo');
+        return;
+      }
+      // Chrome keeps one undo stack per document, so the next step may belong
+      // to a different editor than the focused one.
+      if (!active || !(active === target || active.contains?.(target))) {
+        ev.preventDefault();
+        return;
+      }
+      if (active.getAttribute?.('aria-label') === 'LaTeX source') {
+        const fence = sourceFenceRef.current;
+        const atFence = active.value === String(fence.value).replace(/\r\n?/g, '\n');
+        if (ev.inputType === 'historyUndo' ? atFence : fence.redoable <= 0) ev.preventDefault();
+      }
+    };
+    const onSelectionChange = () => {
+      const root = visualEditorRef.current;
+      const h = visualHistoryRef.current;
+      if (!root || !h.base || h.base.root !== root || h.restoring) return;
+      const selection = captureVisualSelection(root);
+      if (!selection) return;
+      if (h.group && !sameVisualSelection(selection, h.group.after)) h.group = null;
+      h.base.selection = selection;
+    };
+    const onCompositionEnd = (ev) => {
+      const root = visualEditorRef.current;
+      if (root && root.contains(ev.target)) recordVisualChange(root, 'compositionend');
+    };
+    document.addEventListener('beforeinput', onBeforeInput, true);
+    document.addEventListener('selectionchange', onSelectionChange);
+    document.addEventListener('compositionend', onCompositionEnd, true);
+    return () => {
+      document.removeEventListener('beforeinput', onBeforeInput, true);
+      document.removeEventListener('selectionchange', onSelectionChange);
+      document.removeEventListener('compositionend', onCompositionEnd, true);
+    };
+  }, []);
+
+  const VISUAL_HISTORY_LIMIT = 100;
+  // innerHTML is UTF-16, so two bytes per code unit across undo and redo.
+  const VISUAL_HISTORY_BYTES = 32 * 1024 * 1024;
+
+  const trimVisualHistory = (h) => {
+    const entryBytes = (entry) => (entry.html.length + (entry.originalSource?.length || 0)) * 2;
+    let bytes = 0;
+    for (const entry of h.undo) bytes += entryBytes(entry);
+    for (const entry of h.redo) bytes += entryBytes(entry);
+    while (h.undo.length && (h.undo.length > VISUAL_HISTORY_LIMIT || bytes > VISUAL_HISTORY_BYTES)) {
+      bytes -= entryBytes(h.undo.shift());
+    }
+    while (h.redo.length && bytes > VISUAL_HISTORY_BYTES) bytes -= entryBytes(h.redo.shift());
+  };
+  const OPEN_MATH_EDITOR = '.math-inline input, .math-block textarea';
+
+  const nodePath = (root, node) => {
+    const path = [];
+    for (let n = node; n !== root; n = n.parentNode) {
+      if (!n || !n.parentNode) return null;
+      path.unshift(Array.prototype.indexOf.call(n.parentNode.childNodes, n));
+    }
+    return path;
+  };
+
+  const nodeAtPath = (root, path) => {
+    let node = root;
+    for (const index of path || []) {
+      node = node?.childNodes?.[index];
+      if (!node) return null;
+    }
+    return node;
+  };
+
+  const captureVisualSelection = (root) => {
+    try {
+      const active = document.activeElement;
+      if (active && active.tagName === 'TEXTAREA' && root.contains(active)) {
+        const code = Array.from(root.querySelectorAll('.texure-codeblock textarea')).indexOf(active);
+        if (code >= 0) return { code, start: active.selectionStart, end: active.selectionEnd };
+      }
+      const sel = window.getSelection?.();
+      if (!sel || !sel.rangeCount) return null;
+      const range = sel.getRangeAt(0);
+      const start = nodePath(root, range.startContainer);
+      const end = nodePath(root, range.endContainer);
+      if (!start || !end) return null;
+      return { start, startOffset: range.startOffset, end, endOffset: range.endOffset };
+    } catch {
+      return null;
+    }
+  };
+
+  const sameVisualSelection = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+  const restoreVisualSelection = (root, selection) => {
+    try {
+      if (selection && typeof selection.code === 'number') {
+        const textarea = root.querySelectorAll('.texure-codeblock textarea')[selection.code];
+        if (textarea) {
+          textarea.focus();
+          textarea.setSelectionRange(selection.start, selection.end);
+          return;
+        }
+      }
+      root.focus();
+      const sel = window.getSelection?.();
+      if (!sel) return;
+      const maxOffset = (node) => (node.nodeType === Node.TEXT_NODE ? node.length : node.childNodes.length);
+      const start = selection && nodeAtPath(root, selection.start);
+      const end = selection && nodeAtPath(root, selection.end);
+      const range = document.createRange();
+      if (start && end) {
+        range.setStart(start, Math.min(selection.startOffset, maxOffset(start)));
+        range.setEnd(end, Math.min(selection.endOffset, maxOffset(end)));
+      } else {
+        range.selectNodeContents(root);
+        range.collapse(false);
+      }
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch { /* ignore */ }
+  };
+
+  // Local image URLs, draggable flags and transform styles are derived from
+  // data attributes and re-resolved asynchronously, so they are not part of an edit.
+  const visualHistoryKey = (html) => {
+    if (!html.includes('<img')) return html;
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    for (const img of template.content.querySelectorAll('img')) {
+      if (img.hasAttribute('data-texure-image-id')) {
+        img.removeAttribute('src');
+        img.removeAttribute('draggable');
+      }
+      if (img.hasAttribute('data-texure-img-width')) img.removeAttribute('style');
+    }
+    return template.innerHTML;
+  };
+
+  const sameVisualContent = (a, b) => a === b || visualHistoryKey(a) === visualHistoryKey(b);
+
+  const rebaseVisualHistory = (root) => {
+    const h = visualHistoryRef.current;
+    if (!root || !h.base || h.base.root !== root) return;
+    if (sameVisualContent(root.innerHTML, h.base.html)) h.base = { ...h.base, html: root.innerHTML };
+  };
+
+  const hydrateRestoredImages = (root) => {
+    for (const img of root.querySelectorAll('img')) applyImageTransformToDom(img);
+    const pending = resolveTexureImages();
+    if (pending?.then) pending.then(() => rebaseVisualHistory(root), () => {});
+  };
+
+  const resetVisualHistory = (root) => {
+    visualHistoryRef.current = {
+      undo: [],
+      redo: [],
+      base: root ? { root, html: root.innerHTML, selection: captureVisualSelection(root), originalSource: latexCodeRef.current } : null,
+      group: null,
+      restoring: false,
+    };
+  };
+
+  const recordVisualChange = (root, inputType) => {
+    const h = visualHistoryRef.current;
+    if (h.restoring) return;
+    if (!h.base || h.base.root !== root) {
+      resetVisualHistory(root);
+      return;
+    }
+    // An open equation editor is transient and owns handlers innerHTML cannot
+    // restore; its committed result is recorded when it closes.
+    if (root.querySelector(OPEN_MATH_EDITOR)) return;
+    const html = root.innerHTML;
+    if (sameVisualContent(html, h.base.html)) {
+      h.base = { ...h.base, html };
+      return;
+    }
+    const kind = /^insert(Text|CompositionText)$/.test(inputType || '') || inputType === 'compositionend'
+      ? 'insert'
+      : /^delete(Content|Word)/.test(inputType || '') ? inputType : null;
+    const now = Date.now();
+    const continues = !!kind && !!h.group && h.group.kind === kind && now - h.group.time < 1000;
+    if (!continues) {
+      h.undo.push({ html: h.base.html, selection: h.base.selection, originalSource: h.base.originalSource });
+    }
+    h.redo = [];
+    trimVisualHistory(h);
+    const after = captureVisualSelection(root);
+    h.base = { root, html, selection: after };
+    h.group = kind ? { kind, time: now, after } : null;
+  };
+
+  // For DOM setup that is part of an already recorded edit, so it must not
+  // become a step of its own or discard redo.
+  const syncVisualWithoutHistory = (target) => {
+    const h = visualHistoryRef.current;
+    const wasRestoring = h.restoring;
+    h.restoring = true;
+    try {
+      handleVisualInput({ target });
+    } finally {
+      h.restoring = wasRestoring;
+    }
+    const root = visualEditorRef.current;
+    if (root && h.base && h.base.root === root) h.base = { ...h.base, html: root.innerHTML };
+  };
+
+  const breakVisualHistoryGroup = () => {
+    visualHistoryRef.current.group = null;
+  };
+
+  const runVisualHistory = (direction) => {
+    const root = visualEditorRef.current;
+    const h = visualHistoryRef.current;
+    if (!root || !h.base || h.base.root !== root || h.restoring) return false;
+    if (root.querySelector(OPEN_MATH_EDITOR)) return false;
+    recordVisualChange(root);
+    const from = direction === 'undo' ? h.undo : h.redo;
+    const to = direction === 'undo' ? h.redo : h.undo;
+    const entry = from.pop();
+    if (!entry) return false;
+    to.push({ html: h.base.html, selection: captureVisualSelection(root), originalSource: h.base.originalSource });
+    trimVisualHistory(h);
+    h.restoring = true;
+    try {
+      root.innerHTML = entry.html;
+      for (const block of root.querySelectorAll('.texure-codeblock')) {
+        const textarea = block.querySelector('textarea');
+        const encoded = block.getAttribute('data-texure-code');
+        if (textarea && encoded != null) {
+          try { textarea.value = decodeURIComponent(encoded); } catch { /* ignore */ }
+        }
+        const select = block.querySelector('select');
+        if (select) select.value = block.getAttribute('data-texure-code-lang') || select.value;
+      }
+      clearImageSelection();
+      handleVisualInput();
+      // The first visual edit may have normalized whitespace or unsupported source.
+      // Undoing back to the loaded document must recover its exact source.
+      if (entry.originalSource != null) {
+        latexCodeRef.current = entry.originalSource;
+        setLatexCode(entry.originalSource);
+      }
+      hydrateRestoredImages(root);
+      restoreVisualSelection(root, entry.selection);
+    } finally {
+      h.restoring = false;
+    }
+    h.base = { root, html: root.innerHTML, selection: captureVisualSelection(root), originalSource: entry.originalSource };
+    h.group = null;
+    saveEditorSelection();
+    return true;
+  };
+  runVisualHistoryRef.current = runVisualHistory;
 
   // Sync: Visual -> LaTeX
   const handleVisualInput = (e) => {
     if (!visualEditorRef.current) return;
+    // The command's own input event would record the temporary selection marks.
+    if (selectionMarkedRef.current) return;
     lastSource.current = 'visual'; 
     cleanupEmptyInlineCode();
-    syncInlineCodeActive();
+    syncVisualFormatting();
 
     const autoGrowCodeTextarea = (textarea) => {
       if (!textarea || !textarea.style) return;
@@ -390,24 +685,49 @@ export default function LiveLatexEditor() {
     if (!isEditingMath && !isEditingCode && maybeClean !== currentHtml) {
       visualEditorRef.current.innerHTML = maybeClean;
     }
-    const bodyContent = htmlToLatex(maybeClean);
-    const preambleMatch = latexCode.match(/([\s\S]*?\\begin{document})/);
-    const endMatch = latexCode.match(/(\\end{document}[\s\S]*)/);
+    const bodyContent = htmlToLatex(maybeClean === currentHtml ? visualEditorRef.current : maybeClean);
+    const preambleMatch = latexCodeRef.current.match(/([\s\S]*?\\begin{document})/);
+    const endMatch = latexCodeRef.current.match(/(\\end{document}[\s\S]*)/);
     const preamble = preambleMatch ? preambleMatch[1] : "\\documentclass{article}\n\\begin{document}";
     const end = endMatch ? endMatch[1] : "\\end{document}";
     const requiredPkgs = inferRequiredPackages(bodyContent);
     const managedPreamble = ensureUsePackagesInPreamble(preamble, requiredPkgs);
     setLatexCode(`${managedPreamble}\n\n${bodyContent}\n\n${end}`);
+    const native = e?.nativeEvent || e;
+    if (!native?.isComposing) recordVisualChange(visualEditorRef.current, native?.inputType);
   };
 
   const insertHtmlAtSelection = (html) => {
     const sel = window.getSelection?.();
     if (!sel || sel.rangeCount === 0) return false;
     const range = sel.getRangeAt(0);
+    const anchor = range.startContainer;
+    const element = anchor.nodeType === 1 ? anchor : anchor.parentElement;
+    const widget = element?.closest('[contenteditable="false"]');
+    if (range.collapsed && widget) {
+      range.setStartAfter(widget);
+      range.collapse(true);
+    }
     range.deleteContents();
     const tpl = document.createElement('template');
     tpl.innerHTML = html;
     const frag = tpl.content;
+    const start = range.startContainer;
+    const paragraph = (start.nodeType === 1 ? start : start.parentElement)?.closest('p,h1,h2,h3,h4');
+    if (paragraph && frag.firstElementChild?.matches('div,p,pre,ul,ol,blockquote')) {
+      // Insert block widgets between paragraphs, including at a caret in the middle of a styled run.
+      const tail = range.cloneRange();
+      tail.setEnd(paragraph, paragraph.childNodes.length);
+      const rest = tail.extractContents();
+      range.setStartAfter(paragraph);
+      range.collapse(true);
+      if (rest.textContent || rest.querySelector('img, [contenteditable="false"]')) {
+        const after = paragraph.cloneNode(false);
+        after.append(rest);
+        if (frag.lastElementChild?.matches('p') && frag.lastElementChild.innerHTML === '<br>') frag.lastElementChild.remove();
+        paragraph.after(after);
+      }
+    }
     const last = frag.lastChild;
     range.insertNode(frag);
     if (last) {
@@ -479,11 +799,23 @@ export default function LiveLatexEditor() {
       if (!e || !e.key) return;
       const target = e.target;
 
+      const shortcut = String(e.key).toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && !e.altKey &&
+          (shortcut === 'z' || (shortcut === 'y' && e.ctrlKey && !e.metaKey))) {
+        if (e.isComposing || e.keyCode === 229) return;
+        const tag = String(target?.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'select' ||
+            (tag === 'textarea' && !target.closest?.('.texure-codeblock'))) return;
+        e.preventDefault();
+        runVisualHistory(shortcut === 'y' || e.shiftKey ? 'redo' : 'undo');
+        return;
+      }
+
       // Notion-like shortcut: Cmd/Ctrl+E toggles inline code.
       if ((e.metaKey || e.ctrlKey) && !e.altKey && String(e.key).toLowerCase() === 'e') {
         e.preventDefault();
         toggleInlineCodeMark();
-        syncInlineCodeActive();
+        syncVisualFormatting();
         return;
       }
 
@@ -515,7 +847,7 @@ export default function LiveLatexEditor() {
           sel.addRange(r);
           inlineCodeArmedRef.current = false;
           handleVisualInput();
-          syncInlineCodeActive();
+          syncVisualFormatting();
         }
         return;
       }
@@ -539,7 +871,7 @@ export default function LiveLatexEditor() {
             e.preventDefault();
             unwrapEmptyInlineCode(codeEl);
             handleVisualInput();
-            syncInlineCodeActive();
+            syncVisualFormatting();
             return;
           }
 
@@ -557,37 +889,52 @@ export default function LiveLatexEditor() {
               }
             } catch { /* ignore */ }
             execCmd('insertParagraph');
-            syncInlineCodeActive();
+            syncVisualFormatting();
             return;
           }
         }
       }
 
-      if (e.key !== 'Tab') return;
+      if (e.key !== 'Tab' || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
       if (target && target.tagName && target.tagName.toLowerCase() === 'textarea' && target.closest) {
         const codeBlock = target.closest('.texure-codeblock');
         if (codeBlock) {
-          e.preventDefault();
           const textarea = target;
           const value = String(textarea.value || '');
           const start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : value.length;
           const end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : value.length;
 
-          if (e.shiftKey) {
-            const before = value.slice(0, start);
-            const lineStart = before.lastIndexOf('\n') + 1;
-            const hasTab = value.slice(lineStart, lineStart + 1) === '\t';
-            const hasSpaces = value.slice(lineStart, lineStart + 2) === '  ';
-            if (hasTab || hasSpaces) {
-              const removeLen = hasTab ? 1 : 2;
-              textarea.value = value.slice(0, lineStart) + value.slice(lineStart + removeLen);
-              const delta = start - lineStart >= removeLen ? removeLen : 0;
-              textarea.selectionStart = Math.max(lineStart, start - delta);
-              textarea.selectionEnd = Math.max(lineStart, end - delta);
-            }
+          let replaceStart = start;
+          let replaceEnd = end;
+          let replacement = '\t';
+          if (e.shiftKey || start !== end) {
+            replaceStart = value.lastIndexOf('\n', start - 1) + 1;
+            // A selection ending at column zero does not include that line.
+            const lastLineEnd = end > start && value[end - 1] === '\n' ? end - 1 : end;
+            const blockEnd = value.indexOf('\n', lastLineEnd);
+            replaceEnd = blockEnd < 0 ? value.length : blockEnd;
+            const lines = value.slice(replaceStart, replaceEnd).split('\n');
+            replacement = lines
+              .map((line) => (e.shiftKey ? line.replace(/^(\t| {1,2})/, '') : `\t${line}`))
+              .join('\n');
+            if (replacement === value.slice(replaceStart, replaceEnd)) return;
+          }
+          e.preventDefault();
+          const expected = value.slice(0, replaceStart) + replacement + value.slice(replaceEnd);
+          breakVisualHistoryGroup();
+          // execCommand keeps the edit on the textarea's native undo stack.
+          textarea.setSelectionRange(replaceStart, replaceEnd);
+          let inserted = false;
+          try { inserted = document.execCommand('insertText', false, replacement); } catch { /* ignore */ }
+          if (!inserted || textarea.value !== expected) textarea.value = expected;
+          if (start === end && !e.shiftKey) {
+            textarea.setSelectionRange(start + 1, start + 1);
+          } else if (start === end) {
+            const removed = (replaceEnd - replaceStart) - replacement.length;
+            const caret = Math.max(replaceStart, start - removed);
+            textarea.setSelectionRange(caret, caret);
           } else {
-            textarea.value = value.slice(0, start) + '\t' + value.slice(end);
-            textarea.selectionStart = textarea.selectionEnd = start + 1;
+            textarea.setSelectionRange(replaceStart, replaceStart + replacement.length);
           }
 
           codeBlock.setAttribute('data-texure-code', encodeURIComponent(String(textarea.value || '')));
@@ -609,8 +956,7 @@ export default function LiveLatexEditor() {
         if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
       }
 
-      e.preventDefault();
-      applyVisualIndentDelta(e.shiftKey ? -24 : 24);
+      if (applyVisualIndentDelta(e.shiftKey ? -24 : 24)) e.preventDefault();
     } catch { /* ignore */ }
   };
 
@@ -621,17 +967,88 @@ export default function LiveLatexEditor() {
       const sel = window.getSelection?.();
       if (!sel || !sel.anchorNode) return false;
       let el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
-      if (!el || !el.closest) return false;
+      if (!el || !el.closest || !isSelectionInsideVisualEditor()) return false;
 
-      const block = el.closest('p, div, li, h1, h2, h3, h4, blockquote');
+      // Apply indentation to the blocks with actual selected content rather
+      // than relying on the anchor, which may be at a neighboring boundary.
+      let selectedBlock = null;
+      const range = sel.rangeCount ? sel.getRangeAt(0) : null;
+      if (range?.collapsed && range.startContainer === root) {
+        // A fresh editable may have just a <br>, or its caret between top-level nodes.
+        const next = root.childNodes[range.startOffset];
+        let child = next || root.lastChild;
+        if (!child || child.nodeName === 'BR') {
+          if (deltaPx < 0) return false;
+          const paragraph = document.createElement('p');
+          if (child) child.replaceWith(paragraph);
+          else root.append(paragraph);
+          paragraph.append(document.createElement('br'));
+          child = paragraph;
+        }
+        if (child.nodeType === 1 && child.matches('[contenteditable="false"],pre,.texure-codeblock')) return false;
+        range.selectNodeContents(child);
+        range.collapse(!!next || child.nodeName === 'P' && !child.textContent);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return applyVisualIndentDelta(deltaPx);
+      }
+      if (range && !range.collapsed) {
+        const blocks = Array.from(root.querySelectorAll('p, div, li, h1, h2, h3, h4, blockquote')).filter((node) => {
+          if (node.closest('.texure-codeblock, .math-inline, .math-block, [contenteditable="false"]')) return false;
+          return rangeSelectsBlockContent(range, node);
+        });
+        const selected = blocks.filter((node) => !blocks.some((other) => other !== node && node.contains(other)));
+        if (selected.length > 1) {
+          let changed = false;
+          for (const node of selected) {
+            const cur = node.style.marginLeft ? parseFloat(getComputedStyle(node).marginLeft) || 0 : 0;
+            const next = Math.max(0, Math.min(720, cur + (Number(deltaPx) || 0)));
+            if (next === cur) continue;
+            if (next > 0.1) node.style.marginLeft = `${next}px`;
+            else node.style.removeProperty('margin-left');
+            changed = true;
+          }
+          if (changed) handleVisualInput();
+          return changed;
+        }
+        selectedBlock = selected[0] || null;
+      }
+
+      let block = selectedBlock || el.closest('p, div, li, h1, h2, h3, h4, blockquote');
       if (!block || !root.contains(block)) return false;
-      // Never indent the editor root itself; that shifts the entire page.
-      if (block === root) return false;
       if (block.closest('.texure-codeblock') || block.closest('.math-inline') || block.closest('.math-block')) return false;
+      if (block === root) {
+        if (deltaPx < 0 || !sel.rangeCount) return false;
+        const range = sel.getRangeAt(0);
+        const startNode = range.startContainer;
+        const endNode = range.endContainer;
+        const startOffset = range.startOffset;
+        const endOffset = range.endOffset;
+        let first = startNode;
+        if (first === root) first = root.childNodes[startOffset] || root.childNodes[startOffset - 1];
+        while (first?.parentNode && first.parentNode !== root) first = first.parentNode;
+        const isBlock = (node) => node.nodeType === Node.ELEMENT_NODE &&
+          /^(P|DIV|UL|OL|LI|H1|H2|H3|H4|BLOCKQUOTE|PRE)$/.test(node.tagName);
+        if (!first || isBlock(first) || startNode === root || endNode === root) return false;
+        while (first.previousSibling && !isBlock(first.previousSibling)) first = first.previousSibling;
+        // Never move an unrelated block or a selection that crosses block boundaries.
+        const run = [];
+        for (let node = first; node && !isBlock(node); node = node.nextSibling) run.push(node);
+        if (!run.some(node => node === endNode || node.contains?.(endNode))) return false;
+        const paragraph = document.createElement('p');
+        root.insertBefore(paragraph, first);
+        for (const node of run) paragraph.appendChild(node);
+        const restored = document.createRange();
+        restored.setStart(startNode, startOffset);
+        restored.setEnd(endNode, endOffset);
+        sel.removeAllRanges();
+        sel.addRange(restored);
+        block = paragraph;
+      }
 
-      const stepPx = 24;
-      const cur = parseFloat(block.style.marginLeft || '0') || 0;
+      const cur = block.style.marginLeft ? parseFloat(getComputedStyle(block).marginLeft) || 0 : 0;
       const next = Math.max(0, Math.min(720, cur + (Number(deltaPx) || 0)));
+      if (next === cur) return false;
       if (next > 0.1) block.style.marginLeft = `${next}px`;
       else block.style.removeProperty('margin-left');
       handleVisualInput();
@@ -834,44 +1251,26 @@ export default function LiveLatexEditor() {
     } catch { /* ignore */ }
   };
 
-  const isCaretAfterInlineCode = () => {
-    try {
-      const sel = window.getSelection?.();
-      if (!sel || sel.rangeCount === 0) return false;
-      const range = sel.getRangeAt(0);
-      if (!range.collapsed) return false;
-      const { startContainer, startOffset } = range;
-      const isInlineCodeEl = (n) => !!(n && n.nodeType === 1 && n.matches && n.matches('code.texure-inline-code'));
-      if (startContainer.nodeType === 3) {
-        const content = stripZeroWidth(startContainer.textContent || '');
-        // If we're in a spacer node (only zero-width chars), don't block toggling.
-        if (!content) return false;
-        // If caret is inside a text node, consider the previous sibling.
-        const prev = startContainer.previousSibling || startContainer.parentNode?.childNodes?.[Array.from(startContainer.parentNode.childNodes).indexOf(startContainer) - 1];
-        if (isInlineCodeEl(prev)) return true;
-        if (startOffset !== 0) return false;
-      }
-      if (startContainer.nodeType === 1) {
-        const idx = Math.max(0, startOffset - 1);
-        const prev = startContainer.childNodes[idx];
-        if (isInlineCodeEl(prev)) return true;
-      }
-      return false;
-    } catch {
-      return false;
-    }
-  };
-
-  const syncInlineCodeActive = () => {
+  const syncVisualFormatting = () => {
     try {
       const active = !!getInlineCodeAtSelection() || !!inlineCodeArmedRef.current;
-      setIsInlineCodeActive(active);
+      let monoSelection = false;
+      const anchor = window.getSelection()?.anchorNode;
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement;
+      if (el && visualEditorRef.current?.contains(el) && !el.closest('[contenteditable="false"]')) {
+        const style = getComputedStyle(el);
+        const family = style.fontFamily.includes('monospace') ? 'mono' : style.fontFamily.includes('sans-serif') ? 'sans' : 'serif';
+        monoSelection = family === 'mono' && !window.getSelection().isCollapsed;
+        const size = Math.round(parseFloat(style.fontSize));
+        setSelectionFont(prev => prev?.family === family && prev.size === size ? prev : { family, size });
+      }
+      setIsInlineCodeActive(active || monoSelection);
     } catch { /* ignore */ }
   };
 
   const handleVisualSelectionChange = () => {
     saveEditorSelection();
-    syncInlineCodeActive();
+    syncVisualFormatting();
   };
 
   const ensureVisualEditorSelection = () => {
@@ -952,36 +1351,17 @@ export default function LiveLatexEditor() {
       const sel = window.getSelection?.();
       if (!sel) return;
 
-      const selectedText = stripZeroWidth(sel.toString?.() || '');
+      if (!sel.rangeCount) return;
+      if (!sel.isCollapsed) {
+        if (formatInlineSelection(visualEditorRef.current, sel, 'inlineCode')) {
+          inlineCodeArmedRef.current = false;
+          saveEditorSelection();
+          handleVisualInput();
+        }
+        return;
+      }
+
       const codeEl = getInlineCodeAtSelection();
-      const adjacentInlineCode = !selectedText && !codeEl && isCaretAfterInlineCode();
-
-      if (codeEl && selectedText) {
-        const caret = getCaretTextOffsetWithin(codeEl);
-        const text = codeEl.textContent || '';
-        const tn = document.createTextNode(text);
-        codeEl.replaceWith(tn);
-        try {
-          const r = document.createRange();
-          const offset = Math.max(0, Math.min(tn.length, caret?.before ?? tn.length));
-          r.setStart(tn, offset);
-          r.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(r);
-        } catch { /* ignore */ }
-        inlineCodeArmedRef.current = false;
-        handleVisualInput();
-        syncInlineCodeActive();
-        return;
-      }
-
-      if (selectedText) {
-        inlineCodeArmedRef.current = false;
-        execCmd('insertHTML', `<code class="texure-inline-code">${escapeHtml(selectedText)}</code>`);
-        syncInlineCodeActive();
-        return;
-      }
-
       if (codeEl) {
         // If caret is inside existing inline code, exit the mark without stripping previous formatting.
         try {
@@ -994,12 +1374,12 @@ export default function LiveLatexEditor() {
           sel.addRange(r);
         } catch { /* ignore */ }
         inlineCodeArmedRef.current = false;
-        syncInlineCodeActive();
+        syncVisualFormatting();
         return;
       }
 
       inlineCodeArmedRef.current = !inlineCodeArmedRef.current;
-      syncInlineCodeActive();
+      syncVisualFormatting();
     } catch { /* ignore */ }
   };
 
@@ -1041,7 +1421,7 @@ export default function LiveLatexEditor() {
         sel.removeAllRanges();
         sel.addRange(r);
         handleVisualInput();
-        syncInlineCodeActive();
+        syncVisualFormatting();
         return;
       }
 
@@ -1064,7 +1444,7 @@ export default function LiveLatexEditor() {
       sel.removeAllRanges();
       sel.addRange(r);
       handleVisualInput();
-      syncInlineCodeActive();
+      syncVisualFormatting();
     } catch { /* ignore */ }
   };
 
@@ -1094,13 +1474,66 @@ export default function LiveLatexEditor() {
     }
   };
 
+  const SELECTION_MARK = '\u2063';
+
+  const markSelectionEnds = (root) => {
+    const sel = window.getSelection?.();
+    if (!sel || !sel.rangeCount || !root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) return null;
+    if (root.textContent.includes(SELECTION_MARK)) return null;
+    const range = sel.getRangeAt(0).cloneRange();
+    const collapsed = range.collapsed;
+    const backward = !collapsed && (sel.anchorNode !== range.startContainer || sel.anchorOffset !== range.startOffset);
+    const editable = (node) => !(node.nodeType === 1 ? node : node.parentElement)?.closest('[contenteditable="false"]');
+    if (!editable(range.startContainer) || !editable(range.endContainer)) return null;
+    const end = range.cloneRange();
+    end.collapse(false);
+    if (!collapsed) end.insertNode(document.createTextNode(SELECTION_MARK));
+    range.collapse(true);
+    range.insertNode(document.createTextNode(SELECTION_MARK));
+    return { collapsed, backward };
+  };
+
+  const restoreMarkedSelection = (root, { collapsed, backward }) => {
+    const found = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      let at = node.data.indexOf(SELECTION_MARK);
+      while (at >= 0) {
+        found.push(node);
+        at = node.data.indexOf(SELECTION_MARK, at + 1);
+      }
+    }
+    const points = [];
+    for (const node of new Set(found)) {
+      let at = node.data.indexOf(SELECTION_MARK);
+      while (at >= 0) {
+        node.deleteData(at, 1);
+        points.push([node, at]);
+        at = node.data.indexOf(SELECTION_MARK, at);
+      }
+    }
+    const sel = window.getSelection?.();
+    if (!sel || points.length !== (collapsed ? 1 : 2)) return;
+    const [start, end = start] = points;
+    if (backward) sel.setBaseAndExtent(end[0], end[1], start[0], start[1]);
+    else sel.setBaseAndExtent(start[0], start[1], end[0], end[1]);
+  };
+
   const execCmd = (command, value = null) => {
+    if (command === 'undo' || command === 'redo') {
+      // Never use native undo here: it may apply a step from the source pane.
+      runVisualHistory(command);
+      return;
+    }
     if (command === 'indent') {
+      ensureVisualEditorSelection();
       applyVisualIndentDelta(24);
       if (visualEditorRef.current) visualEditorRef.current.focus();
       return;
     }
     if (command === 'outdent') {
+      ensureVisualEditorSelection();
       applyVisualIndentDelta(-24);
       if (visualEditorRef.current) visualEditorRef.current.focus();
       return;
@@ -1129,10 +1562,34 @@ export default function LiveLatexEditor() {
         // Fall back to document.execCommand for common rich-text operations
         // (bold/italic/underline, lists, alignment, undo/redo, formatBlock).
         // Deprecated, but still widely supported and useful for this editor.
-        if (command === 'formatBlock') {
+        const alignment = { justifyLeft: 'left', justifyCenter: 'center', justifyRight: 'right', justifyFull: 'justify' }[command];
+        const range = alignment && window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0) : null;
+        const start = range?.startContainer;
+        const block = (start?.nodeType === 1 ? start : start?.parentElement)?.closest('p, li, h1, h2, h3, h4, blockquote, div');
+        if (block && block !== visualEditorRef.current && block.contains(range.endContainer) && visualEditorRef.current?.contains(block)) {
+          // Native justifyLeft can do nothing on a visually left-aligned list, although
+          // ordinary LaTeX list items are justified. Record the explicit choice.
+          block.style.textAlign = alignment;
+          changed = true;
+        } else if (['formatBlock', 'insertUnorderedList', 'insertOrderedList'].includes(command) &&
+                   formatListSelection(visualEditorRef.current, command, value)) {
+          changed = true;
+        } else if (command === 'formatBlock') {
           const v = String(value ?? '').trim();
           const arg = v ? (v.startsWith('<') ? v : `<${v.toLowerCase()}>`) : 'p';
           changed = document.execCommand('formatBlock', false, arg);
+        } else if (command === 'insertUnorderedList' || command === 'insertOrderedList') {
+          // Chrome moves the caret to the start of the new list item; mark the
+          // selection ends with invisible characters and put it back on them.
+          const root = visualEditorRef.current;
+          const marks = root ? markSelectionEnds(root) : null;
+          selectionMarkedRef.current = !!marks;
+          try {
+            changed = document.execCommand(command, false, value);
+          } finally {
+            selectionMarkedRef.current = false;
+            if (marks) restoreMarkedSelection(root, marks);
+          }
         } else {
           changed = document.execCommand(command, false, value);
         }
@@ -1163,40 +1620,30 @@ export default function LiveLatexEditor() {
       if (!common || !root.contains(common)) return false;
 
       const blocked = common.closest?.(
-        '.texure-codeblock, .math-inline, .math-block, code, pre, textarea, input, select, [contenteditable="false"]'
+        '.texure-codeblock, .math-inline, .math-block, pre, textarea, input, select, [contenteditable="false"]'
       );
       if (blocked && root.contains(blocked)) return false;
+      const property = fontFamily != null ? 'fontFamily' : 'fontSize';
+      const size = Math.round(Number(fontSizePx));
+      if (fontFamily == null && !Number.isFinite(size)) return false;
+      const value = fontFamily ?? `${Math.max(6, Math.min(96, size))}px`;
 
-      const span = document.createElement('span');
-      if (fontFamily != null) span.style.fontFamily = String(fontFamily);
-
-      if (fontSizePx != null) {
-        const n = Math.round(Number(fontSizePx));
-        if (Number.isFinite(n)) span.style.fontSize = `${Math.max(6, Math.min(96, n))}px`;
-      }
-
-      if (!span.getAttribute('style')) return false;
-
-      if (range.collapsed) {
-        const zwsp = document.createTextNode('\u200B');
-        span.appendChild(zwsp);
-        range.insertNode(span);
-        const r = document.createRange();
-        r.setStart(zwsp, 1);
-        r.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(r);
+      if (!range.collapsed) {
+        if (!formatInlineSelection(root, sel, property, value)) return false;
       } else {
-        const frag = range.extractContents();
-        span.appendChild(frag);
-        range.insertNode(span);
-        const r = document.createRange();
-        r.selectNodeContents(span);
-        sel.removeAllRanges();
-        sel.addRange(r);
+        // Repeated changes before typing update the same pending style.
+        let span = common.closest('span[style]');
+        if (!span || stripZeroWidth(span.textContent) || span.closest('[contenteditable="false"]')) {
+          span = document.createElement('span');
+          const placeholder = document.createTextNode('\u200B');
+          span.append(placeholder);
+          range.insertNode(span);
+          sel.collapse(placeholder, 1);
+        }
+        span.style[property] = value;
+        root.focus();
       }
-
-      if (visualEditorRef.current) visualEditorRef.current.focus();
+      saveEditorSelection();
       handleVisualInput();
       return true;
     } catch {
@@ -1323,7 +1770,7 @@ export default function LiveLatexEditor() {
         ta.style.height = `${Math.max(120, ta.scrollHeight || 120)}px`;
       } catch { /* ignore */ }
     }
-  }, [htmlContent, activeTab]);
+  }, [htmlContent, activeTab, splitPreviewMode]);
 
   const imageTransformRef = useRef(null);
 
@@ -1335,10 +1782,15 @@ export default function LiveLatexEditor() {
 
     applyImageTransformToDom(img);
     const rect = img.getBoundingClientRect();
-    const page = img.closest?.('.latex-page');
-    const pageRect = page?.getBoundingClientRect?.() || rect;
+    let block = img.parentElement;
+    while (block && block.parentElement && getComputedStyle(block).display.startsWith('inline')) block = block.parentElement;
+    const blockStyle = block ? getComputedStyle(block) : null;
+    const contentW = block
+      ? block.clientWidth - parseFloat(blockStyle.paddingLeft || '0') - parseFloat(blockStyle.paddingRight || '0')
+      : 0;
 
-    const startWidthFrac = Number(img.getAttribute('data-texure-img-width') || '1') || 1;
+    const startWidthAttr = img.getAttribute('data-texure-img-width');
+    const startWidthFrac = Number(startWidthAttr || '1') || 1;
     const startAngle = Number(img.getAttribute('data-texure-img-angle') || '0') || 0;
     const startX = Number(img.getAttribute('data-texure-img-x') || '0') || 0;
     const startY = Number(img.getAttribute('data-texure-img-y') || '0') || 0;
@@ -1352,7 +1804,9 @@ export default function LiveLatexEditor() {
       startClientX: e.clientX,
       startClientY: e.clientY,
       startRectW: rect.width,
-      pageW: pageRect.width || rect.width || 1,
+      startLayoutW: img.offsetWidth,
+      contentW: contentW > 0 ? contentW : img.offsetWidth || 1,
+      startWidthAttr,
       startWidthFrac,
       startAngle,
       startX,
@@ -1385,10 +1839,20 @@ export default function LiveLatexEditor() {
 
       if (st.mode === 'resize') {
         const dir = st.resizeDir;
+        if (dx === 0) {
+          if (st.startWidthAttr == null) img2.removeAttribute('data-texure-img-width');
+          else img2.setAttribute('data-texure-img-width', st.startWidthAttr);
+          applyImageTransformToDom(img2);
+          updateImageOverlay();
+          return;
+        }
         const sign = dir.includes('w') ? -1 : 1;
+        // Screen sizes include zoom and rotation; the drag scales the on-screen
+        // box, and the saved width is a fraction of the layout column (\linewidth),
+        // capped at the column because max-width keeps wider images from showing wider.
         const newW = Math.max(40, st.startRectW + sign * dx);
-        const newFrac = Math.max(0.05, Math.min(2, newW / (st.pageW || 1)));
-        if (Math.abs(newFrac - st.startWidthFrac) > 1e-6) st.didChange = true;
+        const layoutW = st.startLayoutW * (newW / (st.startRectW || 1));
+        const newFrac = Math.max(0.05, Math.min(1, layoutW / st.contentW));
         img2.setAttribute('data-texure-img-width', String(Math.round(newFrac * 1000) / 1000));
         applyImageTransformToDom(img2);
         updateImageOverlay();
@@ -1410,7 +1874,11 @@ export default function LiveLatexEditor() {
       try { ev?.preventDefault?.(); } catch { /* ignore */ }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      const didChange = !!imageTransformRef.current?.didChange;
+      const st = imageTransformRef.current;
+      const img2 = selectedImageElRef.current;
+      const didChange = st?.mode === 'resize'
+        ? !!img2 && img2.getAttribute('data-texure-img-width') !== st.startWidthAttr
+        : !!st?.didChange;
       imageTransformRef.current = null;
       if (didChange) handleVisualInput();
       updateImageOverlay();
@@ -1427,7 +1895,7 @@ export default function LiveLatexEditor() {
     for (const img of Array.from(root.querySelectorAll('img'))) {
       applyImageTransformToDom(img);
     }
-  }, [htmlContent, activeTab]);
+  }, [htmlContent, activeTab, splitPreviewMode]);
 
   useEffect(() => {
     if (!selectedImageKey) return;
@@ -1452,7 +1920,7 @@ export default function LiveLatexEditor() {
       setImageOverlayTick((t) => t + 1);
       updateImageOverlay();
     }
-  }, [htmlContent, selectedImageKey]);
+  }, [htmlContent, selectedImageKey, activeTab, splitPreviewMode]);
 
   const insertTexureImagesFromFiles = async (files) => {
     const imageFiles = Array.from(files || []).filter((f) => f && String(f.type || '').startsWith('image/'));
@@ -1572,7 +2040,7 @@ export default function LiveLatexEditor() {
       editor.removeEventListener('click', handleClick);
       editor.removeEventListener('pointerdown', handlePointerDown);
     };
-  }, []);
+  }, [activeTab, splitPreviewMode]);
 
 	  const editMathElement = (el) => {
 	        const isBlock = el.classList.contains('math-block');
@@ -1650,12 +2118,21 @@ export default function LiveLatexEditor() {
       };
 
       input.oninput = () => {
-        if (!isBlock) input.style.width = Math.max(input.value.length * 12, 160) + "px";
-         handleVisualInput();
-         if (updatePreview) updatePreview();
+        if (!isBlock) {
+          input.style.width = Math.max(input.value.length * 12, 160) + "px";
+          input.setAttribute('value', input.value);
+        } else {
+          input.textContent = input.value;
+        }
+        el.setAttribute('data-latex', encodeURIComponent(input.value));
+        handleVisualInput();
+        if (updatePreview) updatePreview();
       };
         
+        let committed = false;
         const commit = () => {
+            if (committed) return;
+            committed = true;
             const newLatex = input.value;
             let rendered = "";
             try {
@@ -1666,14 +2143,65 @@ export default function LiveLatexEditor() {
             el.innerHTML = rendered;
             handleVisualInput();
             setActiveMathInput(null);
+            setIsMathActive(false);
         if (destroyPreview) destroyPreview();
         };
     
-        input.onblur = commit;
+        input.onblur = (e) => {
+          // The palette group selector is part of equation editing, not a commit.
+          const palette = e.relatedTarget?.closest?.('[data-texure-math-palette]');
+          if (palette) {
+            const leave = (event) => {
+              if (palette.contains(event.relatedTarget)) return;
+              palette.removeEventListener('focusout', leave);
+              if (event.relatedTarget !== input && input.isConnected) commit();
+            };
+            palette.addEventListener('focusout', leave);
+            return;
+          }
+          commit();
+        };
+        const atControlWordEnd = () => {
+          const mark = mathControlWordEndRef.current;
+          return !!mark && mark.input === input && mark.value === input.value &&
+            input.selectionStart === mark.pos && input.selectionEnd === mark.pos;
+        };
+        input.addEventListener('beforeinput', (e) => {
+          const separate = e.inputType === 'insertText' && !e.isComposing &&
+            /^[A-Za-z]/.test(e.data || '') && atControlWordEnd();
+          mathControlWordEndRef.current = null;
+          if (!separate) return;
+          e.preventDefault();
+          let inserted = false;
+          try { inserted = document.execCommand('insertText', false, ` ${e.data}`); } catch { /* ignore */ }
+          if (!inserted) input.setRangeText(` ${e.data}`, input.selectionStart, input.selectionEnd, 'end');
+          if (!inserted) input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        const forgetControlWordEnd = () => {
+          if (mathControlWordEndRef.current?.input === input) mathControlWordEndRef.current = null;
+        };
+        input.addEventListener('pointerdown', forgetControlWordEnd);
+        input.addEventListener('blur', forgetControlWordEnd);
+        const finishAtWidget = (before = false) => {
+          commit();
+          const root = visualEditorRef.current;
+          if (!root?.contains(el)) return;
+          root.focus();
+          const caret = document.createRange();
+          if (before) caret.setStartBefore(el);
+          else caret.setStartAfter(el);
+          caret.collapse(true);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(caret);
+          saveEditorSelection();
+        };
         input.onkeydown = (e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) forgetControlWordEnd();
+            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
                 e.preventDefault();
-                input.blur();
+                e.stopPropagation();
+                finishAtWidget(e.shiftKey);
             }
         };
     
@@ -1689,7 +2217,7 @@ export default function LiveLatexEditor() {
 	          : 'ml-1 inline-flex items-center justify-center w-6 h-6 text-xs rounded bg-blue-600 text-white hover:bg-blue-700';
 	        confirmBtn.textContent = '✓';
 	        confirmBtn.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); };
-	        confirmBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); commit(); };
+	        confirmBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); finishAtWidget(); };
 	        el.appendChild(confirmBtn);
 
         // Create floating live preview hovering above
@@ -1700,15 +2228,28 @@ export default function LiveLatexEditor() {
 	        if (updatePreview) updatePreview();
 	  };
 
+  const focusActiveMathInput = () => {
+    if (activeMathInput?.isConnected) activeMathInput.focus();
+  };
+
   const insertMathSymbol = (cmd) => {
     if (activeMathInput) {
         const start = activeMathInput.selectionStart;
         const end = activeMathInput.selectionEnd;
         const val = activeMathInput.value;
-        const newVal = val.substring(0, start) + cmd + val.substring(end);
-        
-        activeMathInput.value = newVal;
+        // TeX reads a control word up to the last letter, so \pi before m
+        // would become the unknown \pim.
+        const isControlWord = /\\[A-Za-z]+$/.test(cmd);
+        const text = isControlWord && /^[A-Za-z]/.test(val.substring(end)) ? `${cmd} ` : cmd;
+        const newVal = val.substring(0, start) + text + val.substring(end);
+
         activeMathInput.focus();
+        activeMathInput.setSelectionRange(start, end);
+        let inserted = false;
+        // execCommand keeps the insert on the input's native undo stack.
+        try { inserted = document.execCommand('insertText', false, text); } catch { /* ignore */ }
+        const assigned = !inserted || activeMathInput.value !== newVal;
+        if (assigned) activeMathInput.value = newVal;
 
         // SMART CURSOR POSITIONING
         // If the command contains {}, place cursor inside the first brace.
@@ -1719,11 +2260,13 @@ export default function LiveLatexEditor() {
              activeMathInput.selectionStart = activeMathInput.selectionEnd = start + firstBraceIndex + 1;
         } else {
              // Default: end of inserted string
-             activeMathInput.selectionStart = activeMathInput.selectionEnd = start + cmd.length;
+             activeMathInput.selectionStart = activeMathInput.selectionEnd = start + text.length;
         }
-        
-        const event = new Event('input', { bubbles: true });
-        activeMathInput.dispatchEvent(event);
+        mathControlWordEndRef.current = isControlWord && text === cmd
+          ? { input: activeMathInput, pos: start + text.length, value: activeMathInput.value }
+          : null;
+
+        if (assigned) activeMathInput.dispatchEvent(new Event('input', { bubbles: true }));
     } else {
         insertMathElement(false, cmd);
     }
@@ -1733,15 +2276,15 @@ export default function LiveLatexEditor() {
     const id = "math-temp-" + Date.now();
     const tag = isBlock ? 'div' : 'span';
     const cls = isBlock ? 'math-block not-prose my-4 text-center cursor-pointer hover:bg-blue-50 transition-colors rounded py-2' : 'math-inline not-prose px-1 cursor-pointer hover:bg-blue-50 transition-colors rounded';
-    const content = initialContent || 'click me to edit the equation';
+    const content = escapeHtml(initialContent || 'click me to edit the equation');
     
-    const html = `<${tag} id="${id}" class="${cls}" contenteditable="false" data-latex="${encodeURIComponent(initialContent)}">${content}</${tag}>${isBlock ? '<p><br></p>' : '&nbsp;'}`;
+    const html = `<${tag} data-texure-temp-id="${id}" class="${cls}" contenteditable="false" data-latex="${encodeURIComponent(initialContent)}">${content}</${tag}>${isBlock ? '<p><br></p>' : '&nbsp;'}`;
     execCmd("insertHTML", html);
 
     setTimeout(() => {
-        const el = document.getElementById(id);
+        const el = visualEditorRef.current?.querySelector(`[data-texure-temp-id="${id}"]`);
         if (el) {
-            el.removeAttribute('id');
+            el.removeAttribute('data-texure-temp-id');
             el.click(); 
         }
     }, 10);
@@ -1777,7 +2320,7 @@ export default function LiveLatexEditor() {
       ];
       const options = langs.map((l) => `<option value="${escapeHtml(l)}"${l === 'text' ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('');
       const block = [
-        `<div id="${id}" class="texure-codeblock not-prose my-4 border border-slate-200 rounded-lg overflow-hidden bg-slate-50" contenteditable="false" data-texure-code-lang="${safeLang}" data-texure-code="${encoded}">`,
+        `<div data-texure-temp-id="${id}" class="texure-codeblock not-prose my-4 border border-slate-200 rounded-lg overflow-hidden bg-slate-50" contenteditable="false" data-texure-code-lang="${safeLang}" data-texure-code="${encoded}">`,
         `  <div class="flex items-center gap-2 px-2 py-1 bg-white border-b border-slate-200">`,
         `    <select class="texure-code-lang text-xs font-medium text-slate-700 px-2 py-1 rounded border border-slate-200 bg-white">`,
         `      ${options}`,
@@ -1793,15 +2336,15 @@ export default function LiveLatexEditor() {
 
       execCmd('insertHTML', block);
       setTimeout(() => {
-        const el = document.getElementById(id);
+        const el = visualEditorRef.current?.querySelector(`[data-texure-temp-id="${id}"]`);
         if (!el) return;
-        el.removeAttribute('id');
+        el.removeAttribute('data-texure-temp-id');
         const textarea = el.querySelector('textarea');
         if (textarea) {
           textarea.focus();
           textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
         }
-        handleVisualInput({ target: textarea || el });
+        syncVisualWithoutHistory(textarea || el);
       }, 10);
       return;
     }
@@ -2520,6 +3063,12 @@ export default function LiveLatexEditor() {
               value={latexCode}
               onChange={(e) => {
                 lastSource.current = 'latex'; // Mark source
+                const fence = sourceFenceRef.current;
+                const inputType = e.nativeEvent?.inputType;
+                if (inputType === 'historyUndo') fence.redoable += 1;
+                else if (inputType === 'historyRedo') fence.redoable = Math.max(0, fence.redoable - 1);
+                else fence.redoable = 0;
+                fence.userValue = e.target.value;
                 setLatexCode(e.target.value);
               }}
             />
@@ -2537,7 +3086,7 @@ export default function LiveLatexEditor() {
             onPointerCancel={endSplitDrag}
             onLostPointerCapture={endSplitDrag}
             style={{ touchAction: 'none' }}
-            className="group w-3 z-10 cursor-col-resize bg-slate-200 hover:bg-slate-300 active:bg-slate-400 transition-colors select-none flex items-center justify-center border-l border-r border-slate-300"
+            className="group w-3 shrink-0 z-10 cursor-col-resize bg-slate-200 hover:bg-slate-300 active:bg-slate-400 transition-colors select-none flex items-center justify-center border-l border-r border-slate-300"
             title="Drag to resize panes"
             aria-label="Resize split panes"
           >
@@ -2554,8 +3103,7 @@ export default function LiveLatexEditor() {
         {/* RIGHT: Visual */}
         {(activeTab === 'visual' || (activeTab === 'both' && splitPreviewMode === 'visual')) && (
           <div
-            className={`flex flex-col bg-white ${activeTab === 'both' ? 'flex-shrink-0 min-w-0' : 'w-full'}`}
-            style={activeTab === 'both' ? { flexBasis: `${100 - splitPct}%` } : undefined}
+            className={`flex flex-col bg-white ${activeTab === 'both' ? 'flex-1 min-w-0' : 'w-full'}`}
           >
             
             {/* Context Aware Toolbar */}
@@ -2564,10 +3112,12 @@ export default function LiveLatexEditor() {
               enableVisualTopbar={ENABLE_VISUAL_TOPBAR}
               isMathActive={isMathActive}
               isInlineCodeActive={isInlineCodeActive}
+              selectionFont={selectionFont}
               katexLoaded
               zoom={visualZoom}
               onZoomChange={setVisualZoom}
               onInsertMathSymbol={insertMathSymbol}
+              onFocusMathInput={focusActiveMathInput}
 	              actions={{
 	                execCmd,
 	                insertLink,
@@ -2601,6 +3151,9 @@ export default function LiveLatexEditor() {
                   "
                   contentEditable
                   ref={visualEditorRef}
+                  onFocus={(e) => {
+                    if (e.target === e.currentTarget) document.execCommand('defaultParagraphSeparator', false, 'p');
+                  }}
                   onBeforeInput={handleVisualBeforeInput}
                   onInput={handleVisualInput}
                   onKeyDown={handleVisualKeyDown}
@@ -2621,8 +3174,7 @@ export default function LiveLatexEditor() {
         {/* RIGHT: PDF */}
         {ENABLE_PDF_VIEW && (activeTab === 'pdf' || (activeTab === 'both' && splitPreviewMode === 'pdf')) && (
           <div
-            className={`flex flex-col bg-white ${activeTab === 'both' ? 'flex-shrink-0 min-w-0' : 'w-full'}`}
-            style={activeTab === 'both' ? { flexBasis: `${100 - splitPct}%` } : undefined}
+            className={`flex flex-col bg-white ${activeTab === 'both' ? 'flex-1 min-w-0' : 'w-full'}`}
           >
             <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-slate-200 bg-slate-50">
               <div className="flex items-center gap-2 min-w-0">

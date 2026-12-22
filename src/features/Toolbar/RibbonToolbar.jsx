@@ -191,7 +191,7 @@ function MathPalette({ katexLoaded, activeGroup, onActiveGroupChange, onInsert }
   const group = MATH_GROUPS[activeGroup] || MATH_GROUPS.structures;
 
   return (
-    <div className="w-full">
+    <div className="w-full" data-texure-math-palette>
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex items-center gap-2 px-2 py-1 text-xs font-bold text-blue-800 uppercase tracking-wider select-none">
@@ -260,11 +260,13 @@ export default function RibbonToolbar({
   enableVisualTopbar,
   isMathActive,
   isInlineCodeActive = false,
+  selectionFont,
   katexLoaded,
   zoom,
   onZoomChange,
   actions,
   onInsertMathSymbol,
+  onFocusMathInput,
 }) {
   const TAB_KEY = 'texure.ribbon.activeTab';
   const COLLAPSE_KEY = 'texure.ribbon.collapsed';
@@ -280,7 +282,8 @@ export default function RibbonToolbar({
   });
   const [activeTab, setActiveTab] = useState(() => {
     try {
-      return localStorage.getItem(TAB_KEY) || 'home';
+      const saved = localStorage.getItem(TAB_KEY);
+      return ['home', 'insert', 'view'].includes(saved) ? saved : 'home';
     } catch {
       return 'home';
     }
@@ -304,10 +307,15 @@ export default function RibbonToolbar({
     }
     return 'serif';
   });
+  const fontSizeEdited = useRef(false);
+  useLayoutEffect(() => {
+    if (selectionFont && !fontSizeEdited.current) setFontSizeInput(String(selectionFont.size));
+  }, [selectionFont]);
   const lastNonContextTabRef = useRef(activeTab === 'equation' ? 'home' : activeTab);
   const [mathGroup, setMathGroup] = useState('structures');
 
   useEffect(() => {
+    if (activeTab === 'equation') return;
     try {
       localStorage.setItem(TAB_KEY, activeTab);
     } catch {
@@ -344,7 +352,7 @@ export default function RibbonToolbar({
     if (activeTab !== 'equation') lastNonContextTabRef.current = activeTab;
   }, [activeTab]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isMathActive) {
       setCollapsed(false);
       setActiveTab('equation');
@@ -355,6 +363,9 @@ export default function RibbonToolbar({
 
   if (!enableVisualTopbar) return null;
 
+  // Equation mode can close before the effect restores the previous tab. Keep
+  // its panel visible during that transition instead of rendering an empty bar.
+  const shownTab = !isMathActive && activeTab === 'equation' ? lastNonContextTabRef.current || 'home' : activeTab;
   const canZoom = typeof zoom === 'number' && typeof onZoomChange === 'function';
   const hasParagraphAlign = ff.showAlignLeft || ff.showAlignCenter || ff.showAlignRight || ff.showAlignJustify;
   const hasLists = ff.showUnorderedList || ff.showOrderedList;
@@ -407,15 +418,15 @@ export default function RibbonToolbar({
 
   return (
     <div className="w-full border-b border-slate-200 bg-slate-50">
-      <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-2 py-1.5">
         <div className="flex items-center gap-1">
           {ff.showUndo && <IconButton icon={Undo} onClick={() => actions.execCmd('undo')} title="Undo" />}
           {ff.showRedo && <IconButton icon={Redo} onClick={() => actions.execCmd('redo')} title="Redo" />}
         </div>
 
-        <div role="tablist" aria-label="Ribbon Tabs" className="flex items-center gap-1">
+        <div role="tablist" aria-label="Ribbon Tabs" className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
           {tabs.map((t) => {
-            const selected = activeTab === t.key;
+            const selected = shownTab === t.key;
             const isContext = t.key === 'equation';
             const tabId = `texure-ribbon-tab-${t.key}`;
             const panelId = `texure-ribbon-panel-${t.key}`;
@@ -447,7 +458,7 @@ export default function RibbonToolbar({
           })}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto">
           {canZoom && (
             <>
               <IconButton
@@ -487,7 +498,7 @@ export default function RibbonToolbar({
 
 	      {!collapsed && (
 	        <div className="px-2 py-1">
-	          {activeTab === 'home' && (
+	          {shownTab === 'home' && (
 	            <div
 	              role="tabpanel"
               id="texure-ribbon-panel-home"
@@ -498,7 +509,7 @@ export default function RibbonToolbar({
 	                <label className="flex items-center gap-1 text-xs text-slate-700">
 	                  <span className="sr-only">Family</span>
 	                  <select
-	                    value={fontFamilyChoice}
+	                    value={selectionFont?.family ?? fontFamilyChoice}
 	                    onChange={(e) => applyFontFamily(e.target.value)}
 	                    className="w-[92px] rounded border border-slate-200 bg-white px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-200"
 	                  >
@@ -525,13 +536,18 @@ export default function RibbonToolbar({
 	                    max={96}
 	                    step={1}
 	                    value={fontSizeInput}
-	                    onChange={(e) => setFontSizeInput(e.target.value)}
+	                    onChange={(e) => { fontSizeEdited.current = true; setFontSizeInput(e.target.value); }}
 	                    onKeyDown={(e) => {
 	                      if (e.key !== 'Enter') return;
 	                      e.preventDefault();
+	                      fontSizeEdited.current = false;
 	                      applyFontSize(fontSizeInput);
 	                    }}
-	                    onBlur={() => applyFontSize(fontSizeInput)}
+	                    onBlur={() => {
+	                      if (!fontSizeEdited.current) return;
+	                      fontSizeEdited.current = false;
+	                      applyFontSize(fontSizeInput);
+	                    }}
 	                    className="w-[52px] rounded border border-slate-200 bg-white px-1.5 py-1 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-200"
 	                    aria-label="Font size in pixels"
 	                  />
@@ -590,7 +606,7 @@ export default function RibbonToolbar({
             </div>
           )}
 
-          {activeTab === 'insert' && (
+          {shownTab === 'insert' && (
             <div
               role="tabpanel"
               id="texure-ribbon-panel-insert"
@@ -686,7 +702,7 @@ export default function RibbonToolbar({
             </div>
           )}
 
-	          {activeTab === 'view' && (
+	          {shownTab === 'view' && (
 	            <div
 	              role="tabpanel"
 	              id="texure-ribbon-panel-view"
@@ -725,7 +741,7 @@ export default function RibbonToolbar({
             </div>
           )}
 
-          {activeTab === 'equation' && isMathActive && (
+          {shownTab === 'equation' && isMathActive && (
             <div
               role="tabpanel"
               id="texure-ribbon-panel-equation"
@@ -736,7 +752,7 @@ export default function RibbonToolbar({
                 <MathPalette
                   katexLoaded={katexLoaded}
                   activeGroup={mathGroup}
-                  onActiveGroupChange={setMathGroup}
+                  onActiveGroupChange={(group) => { setMathGroup(group); onFocusMathInput?.(); }}
                   onInsert={onInsertMathSymbol}
                 />
               </div>

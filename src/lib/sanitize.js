@@ -63,6 +63,7 @@ const GLOBAL_ATTRS = new Set([
   'data-texure-code-lang',
   'data-texure-code',
   'data-texure-image-id',
+  'data-texure-temp-id',
   'data-texure-img-width',
   'data-texure-img-angle',
   'data-texure-img-x',
@@ -118,7 +119,15 @@ const BASE_ALLOWED_STYLES = new Set([
   'padding-left',
   'padding-right',
   'text-indent',
+  'font-weight',
+  'font-style',
 ]);
+
+// Exact keywords only: these values are copied into the editor and back into LaTeX.
+const EXACT_STYLE_VALUES = {
+  'font-weight': /^(?:normal|bold|bolder|lighter|[1-9]00)$/,
+  'font-style': /^(?:normal|italic|oblique)$/,
+};
 
 // KaTeX relies on a small set of inline styles for vertical layout (fractions, scripts, radicals).
 // We allow these only for nodes inside a `.katex` subtree.
@@ -175,6 +184,11 @@ const sanitizeStyle = (styleText, { allowKatex = false } = {}) => {
     const value = rawValParts.join(':').trim();
     if (!prop || !value) continue;
     if (!allowedStyles.has(prop)) continue;
+    if (EXACT_STYLE_VALUES[prop]) {
+      const keyword = value.toLowerCase();
+      if (EXACT_STYLE_VALUES[prop].test(keyword)) out.push(`${prop}: ${keyword}`);
+      continue;
+    }
     if (/[<>]/.test(value)) continue;
     if (/url\s*\(|expression\s*\(/i.test(value)) continue;
 
@@ -290,7 +304,7 @@ export const sanitizeEditorHtml = (html) => {
   return template.innerHTML;
 };
 
-const SUSPICIOUS_RE = /<\s*script|on\w+\s*=|javascript:|data:text\/html|<\s*iframe|<\s*object/i;
+const SUSPICIOUS_RE = /<\s*script|\bon\w+\s*=|javascript:|data:text\/html|<\s*iframe|<\s*object/i;
 
 export const maybeSanitizeEditorHtml = (html) => {
   if (!html) return '';

@@ -142,6 +142,11 @@ describe('sanitizeEditorHtml', () => {
 });
 
 describe('maybeSanitizeEditorHtml', () => {
+  it('leaves an editor-owned math widget intact while typing next to it', () => {
+    const html = '<span class="math-inline" contenteditable="false" style="width: 12px;">x</span>';
+    expect(maybeSanitizeEditorHtml(html)).toBe(html);
+  });
+
   it('returns empty string for empty input', () => {
     expect(maybeSanitizeEditorHtml('')).toBe('');
   });
@@ -151,9 +156,82 @@ describe('maybeSanitizeEditorHtml', () => {
     expect(maybeSanitizeEditorHtml(html)).toBe(html);
   });
 
+  it('retains internal temporary markers while removing unsafe attributes', () => {
+    const out = sanitizeEditorHtml('<span data-texure-temp-id="math-temp-1" contenteditable="false" onclick="alert(1)">equation</span>');
+    expect(out).toContain('data-texure-temp-id="math-temp-1"');
+    expect(out).not.toContain('onclick');
+  });
+
   it('sanitizes when suspicious patterns exist', () => {
     const html = '<p onclick="alert(1)">x</p>';
     const out = maybeSanitizeEditorHtml(html);
     expect(out).not.toMatch(/onclick/i);
+  });
+});
+
+describe('font-weight and font-style allowlist', () => {
+  const styleOf = (html) => {
+    const t = document.createElement('template');
+    t.innerHTML = sanitizeEditorHtml(html);
+    return t.content.firstElementChild.getAttribute('style');
+  };
+
+  it.each(['normal', 'bold', 'bolder', 'lighter', '100', '400', '700', '900', ' BOLD '])('keeps font-weight %j', (value) => {
+    expect(styleOf(`<span style="font-weight: ${value}">x</span>`)).toBe(`font-weight: ${value.trim().toLowerCase()}`);
+  });
+
+  it.each(['normal', 'italic', 'oblique', 'Italic'])('keeps font-style %j', (value) => {
+    expect(styleOf(`<span style="font-style: ${value}">x</span>`)).toBe(`font-style: ${value.toLowerCase()}`);
+  });
+
+  it('keeps both next to other allowed styles', () => {
+    expect(styleOf('<span style="color: red; font-weight: normal; font-style: italic">x</span>'))
+      .toBe('color: red; font-weight: normal; font-style: italic');
+  });
+
+  it.each([
+    ['font-weight', 'expression(alert(1))'],
+    ['font-weight', 'url(javascript:alert(1))'],
+    ['font-weight', '\\65 xpression(alert(1))'],
+    ['font-weight', 'bo\\6c d'],
+    ['font-weight', 'bold/**/'],
+    ['font-weight', '/**/bold'],
+    ['font-weight', 'bold !important'],
+    ['font-weight', 'bold\nitalic'],
+    ['font-weight', '0'],
+    ['font-weight', '50'],
+    ['font-weight', '450'],
+    ['font-weight', '1000'],
+    ['font-weight', '9000000'],
+    ['font-weight', '-700'],
+    ['font-weight', '700.0'],
+    ['font-weight', 'inherit'],
+    ['font-weight', 'var(--w)'],
+    ['font-weight', 'calc(700)'],
+    ['font-style', 'oblique 10deg'],
+    ['font-style', 'italic !important'],
+    ['font-style', 'expression(alert(1))'],
+    ['font-style', 'ital\\69 c'],
+    ['font-style', 'inherit'],
+  ])('drops %s %j', (prop, value) => {
+    const t = document.createElement('template');
+    t.innerHTML = '<span>x</span>';
+    t.content.firstElementChild.setAttribute('style', `color: red; ${prop}: ${value}`);
+    expect(styleOf(t.innerHTML)).toBe('color: red');
+  });
+
+  it('cannot smuggle another declaration or break out of the attribute', () => {
+    const t = document.createElement('template');
+    t.innerHTML = '<span>x</span>';
+    t.content.firstElementChild.setAttribute('style', 'font-weight: bold" onmouseover="alert(1); font-style: italic\n; position: fixed');
+    const out = sanitizeEditorHtml(t.innerHTML);
+    expect(out).not.toMatch(/onmouseover|position|font-weight/);
+    expect(styleOf(t.innerHTML)).toBe('font-style: italic');
+  });
+
+  it('applies the same allowlist inside KaTeX output', () => {
+    const out = sanitizeEditorHtml('<span class="katex"><span style="font-style: italic; font-weight: expression(1)">x</span></span>');
+    expect(out).toContain('style="font-style: italic"');
+    expect(out).not.toMatch(/expression/);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import katex from 'katex';
+import { sanitizeEditorHtml } from '../../src/lib/sanitize';
 import {
   escapeLatex,
   unescapeLatex,
@@ -232,8 +233,14 @@ Line\\\\break
 {\\leftskip=${huge}\\relax Huge\\par}
 \\end{document}`;
     const html = latexToHtml(latex);
-    expect(html).toMatch(/<div>\s*Bad<\/div>/);
-    expect(html).toMatch(/<div>\s*Huge<\/div>/);
+    // An unusable length keeps the exact group as non-editable source instead of silently dropping the indent.
+    const bad = '{\\leftskip=bad\\relax Bad\\par}';
+    const big = `{\\leftskip=${huge}\\relax Huge\\par}`;
+    const t = document.createElement('template');
+    t.innerHTML = sanitizeEditorHtml(html);
+    const chips = Array.from(t.content.querySelectorAll('[data-texure-latex]')).map((el) => el.getAttribute('data-texure-latex'));
+    expect(chips).toEqual([bad, big]);
+    expect(htmlToLatex(sanitizeEditorHtml(html))).toBe(`${bad}\n\n${big}`);
     expect(html).not.toMatch(/margin-left/i);
   });
 
