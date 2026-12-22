@@ -138,7 +138,7 @@ test('File menu exposes document and project actions and Settings remembers the 
 
   await openMenu();
   const items = menu.getByRole('menuitem');
-  const labels = ['Open', 'Project mode', 'Save', 'Export PDF', 'Export accessible HTML', 'Settings'];
+  const labels = ['Open', 'Project mode', 'Project bibliography', 'Save', 'Export PDF', 'Export accessible HTML', 'Settings'];
   await expect(items).toHaveCount(labels.length);
   for (const [index, label] of labels.entries()) await expect(items.nth(index)).toContainText(label);
   await page.screenshot({ path: testInfo.outputPath('file-menu.png') });
