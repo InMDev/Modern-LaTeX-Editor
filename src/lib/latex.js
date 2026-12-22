@@ -1,6 +1,8 @@
 // LaTeX helpers and WASM compiler integration
 import katex from 'katex';
 import { siunitxPreviewMode, siunitxCommandTex, siunitxMathTex } from './siunitx';
+import { parseTikz } from './tikz';
+import { tikzDescription, tikzSvg } from './tikzDrawing';
 import { escapeLatex } from './latexText';
 import { parseSpreadsheet, spreadsheetHtml, spreadsheetLatex } from './spreadsheet';
 import { codeSpanAt, customLatexRanges, findCodeSpans, findScopedGroupEnd, footnoteEnd, footnoteHead, isColumnCount, mapCustomLatex } from './customLatex';
@@ -17,6 +19,21 @@ const escapeHtml = (text) => {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 };
+
+export function tikzImage(source) {
+  const model = parseTikz(source);
+  if (!model) return null;
+  return {
+    alt: 'TikZ diagram: ' + (model.elements.map(tikzDescription).join(', ') || 'empty'),
+    src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(tikzSvg(model)),
+  };
+}
+
+function tikzWidgetContent(source, allowVisual) {
+  const picture = allowVisual && tikzImage(source);
+  if (!picture) return '<span>TikZ preview unavailable for this syntax.</span><input type="button" value="Edit TikZ code">';
+  return `<img src="${picture.src}" alt="${escapeHtml(picture.alt)}"><input type="button" value="Edit TikZ diagram">`;
+}
 
 const toSafeCssLength = (raw) => {
   const s = String(raw).trim();
@@ -311,7 +328,7 @@ const addMeasure = (a, b) => {
   if (b.value === 0) return a;
   return a.unit === b.unit ? { unit: a.unit, value: a.value + b.value } : null;
 };
-const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested = false) => {
+const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested = false, allowTikz = true) => {
   let content = String(input || '');
 
   const TEXURE_IMAGE_PREFIX = 'texure-image:';
@@ -350,7 +367,11 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
   };
 
   if (!nested) {
-    content = mapCustomLatex(content, (text) => text.replace(/\r\n?/g, '\n'), (source, block, kind) => {
+    content = mapCustomLatex(content, (text) => text.replace(/\r\n?/g, '\n'), (source, block, kind, start) => {
+      if (kind === 'tikz') {
+        const encoded = escapeHtml(JSON.stringify(source));
+        return protect(`<span class="texure-tikz" contenteditable="false" data-texure-source="${encoded}" data-texure-tikz-offset="${start}">${tikzWidgetContent(source, allowTikz)}</span>`, false, source);
+      }
       if (kind === 'column-break') return protect('<div class="texure-column-break" contenteditable="false" aria-label="Column break"></div>', true, source);
       if (kind === 'footnote') return protect(buildFootnoteHtml(source), false, source);
       if (kind === 'math') {
@@ -787,7 +808,10 @@ const latexToHtml = (latex, siunitx) => {
   const { preamble, body } = splitLatexDocument(source);
   // Text matching our placeholder spelling must never refer to another fragment in the document.
   const reserved = new Set(Array.from(body.matchAll(/__PROTECTED_BLOCK_(\d+)__/g), (m) => Number(m[1])));
-  return convertLatexSegments(body, [], reserved, siunitx ?? siunitxPreviewMode(preamble, body)).map((seg) => seg.html).join('');
+  const settings = /\\(?:tikzset|tikzstyle|pgfkeys|pgfset[a-zA-Z]*)\b/;
+  const configured = source.includes('tikzpicture') && settings.test(source) && [preamble, body].some(part =>
+    [...customLatexRanges(part)].some(([start, end]) => part.slice(start, end).search(settings) === 0));
+  return convertLatexSegments(body, [], reserved, siunitx ?? siunitxPreviewMode(preamble, body), false, !configured).map((seg) => seg.html).join('');
 };
 
 const htmlToLatex = (html) => {
@@ -932,6 +956,15 @@ const htmlToLatex = (html) => {
     }
 
     if (node.nodeType === 1) {
+      if (node.classList.contains('texure-tikz')) {
+        try {
+          const raw = JSON.parse(node.getAttribute('data-texure-source'));
+          if (typeof raw === 'string') {
+            hasCustom = true;
+            return literalEdge + shieldNewlines(raw) + literalEdge;
+          }
+        } catch { /* A pasted fragment may have no stored source. */ }
+      }
       if (node.classList.contains('texure-custom-latex')) {
         const textarea = node.querySelector('textarea');
         if (textarea) {

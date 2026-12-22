@@ -36,6 +36,14 @@ Texure reads standard one-sided, one-column `article` and `report` layouts on le
 
 Copy a rectangular range from a spreadsheet and paste it into the visual editor. Texure imports the displayed cell text and writes a standard LaTeX `tabular`. Tab and Shift+Tab move between cells. At either edge they return to the document. Rectangular tab-separated text works too. A single column needs spreadsheet HTML to distinguish it from ordinary multiline prose. The imported grid stores literal values, including percent signs, ampersands, and multiline cells.
 
+## Edit TikZ diagrams
+
+Click **Edit TikZ diagram** under a picture to drag nodes and shapes, resize with the circular handle, or add and remove elements. Choose an element with the selector, then use the arrow keys on the canvas to move it or Shift + arrows to resize it. Deleting a named node also removes its connecting edges. **Edit code** selects that picture in the LaTeX source. Each drag is one undo step.
+
+The visual editor accepts literal `tikzpicture` environments with Cartesian coordinates, plain-text nodes, straight lines and named edges, rectangles, circles, ellipses and labeled axis arrows. It also accepts basic drawing colors and line widths. Curves, macros, scoped styles and PGFPlots stay editable in source. Node text metrics in the preview approximate the document font. PDF export typesets the original TikZ with PGF. Accessible HTML embeds supported pictures with text descriptions and includes the source of unsupported pictures.
+
+Run `npm run test:e2e -- tikz.e2e.js` for the zoomed column drag, undo, raw-source selection, keyboard editing, offline HTML and native PDF geometry checks.
+
 ## Edit custom LaTeX
 
 When the visual editor encounters a custom command or environment, it shows a source field in place. Click it or tab to it to edit the LaTeX directly. Formatting another paragraph leaves the contents of the field intact, including nested commands, comments, and line breaks. The compiler receives the command itself, so its definition or package must be available in the document.

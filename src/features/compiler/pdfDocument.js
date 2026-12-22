@@ -63,14 +63,15 @@ export const normalizeLatexForPdf = (input) => {
   let longest = 0;
   for (const run of source.matchAll(/\uE002+/g)) longest = Math.max(longest, run[0].length);
   const prefix = `\uE003${'\uE002'.repeat(longest + 1)}\uE003`;
-  let needsMulticol = false;
+  const packages = new Set();
   const masked = mapCustomLatex(document.body, (prose) => prose, (custom, _block, kind) => {
-    if (kind === 'columns-open') needsMulticol = true;
+    if (kind === 'columns-open') packages.add('multicol');
+    if (kind === 'tikz') packages.add('tikz');
     parts.push(custom);
     return `${prefix}${parts.length - 1}${prefix}`;
   });
-  const preambleForPdf = needsMulticol && document.preamble
-    ? ensureUsePackagesInPreamble(document.preamble, ['multicol']) : document.preamble;
+  const preambleForPdf = packages.size && document.preamble
+    ? ensureUsePackagesInPreamble(document.preamble, [...packages]) : document.preamble;
   const normalized = normalizeListings(preambleForPdf + masked + document.end);
   const out = parts.length ? normalized.replace(new RegExp(prefix + '(\\d+)' + prefix, 'g'), (_, id) => parts[id]) : normalized;
   if (!out.includes('\\begin{lstlisting}')) return out;

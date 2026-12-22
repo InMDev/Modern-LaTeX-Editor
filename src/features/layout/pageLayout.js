@@ -8,7 +8,7 @@ const metrics = { '10pt': [10, 12, 345], '11pt': [10.95, 13.6, 360], '12pt': [12
 const affected = /\\(?:[a-z]*geometry|restoregeometry|baselinestretch|baselineskip|linespread|setstretch|(?:onehalf|double|single)spacing|(?:text|paper)(?:width|height)|(?:top|oddside|evenside)margin|headheight|headsep|hoffset|voffset|topskip|footskip|twocolumn|input|include|if[a-zA-Z]*|PassOptionsToPackage)\b|\\(?:begin|end)\s*\{(?:spacing|singlespace|onehalfspace|doublespace)\}/i;
 // An external style file can replace the class page dimensions without a literal declaration here.
 const knownPackages = new Set(('geometry graphicx graphics xcolor color hyperref url amsmath amssymb amsfonts amsthm mathtools ' +
-  'babel inputenc fontenc textcomp listings minted ragged2e multicol siunitx booktabs array enumitem float').split(' '));
+  'babel inputenc fontenc textcomp listings minted ragged2e multicol tikz siunitx booktabs array enumitem float').split(' '));
 const knownDeclaration = /^\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator|title|author|date|pagestyle|hypersetup|definecolor|lstset|lstdefinelanguage|lstalias|setlength|newlength)\b/;
 const decimal = /^\d*\.?\d+$/;
 const dimension = /^(margin|hmargin|vmargin|left|right|top|bottom)\s*=\s*((?:\d+(?:\.\d*)?|\.\d+)(?:in|cm|mm|bp|pt))$/;

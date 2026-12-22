@@ -79,6 +79,15 @@ async function readingContent(source, result, notes, siunitx) {
     pre.append(code);
     widget.replaceWith(pre);
   }
+  for (const widget of content.querySelectorAll('.texure-tikz')) {
+    const picture = widget.querySelector('img');
+    if (picture) widget.replaceWith(picture);
+    else {
+      const code = result.createElement('code');
+      code.textContent = JSON.parse(widget.dataset.texureSource);
+      widget.replaceWith(code);
+    }
+  }
   for (const widget of content.querySelectorAll('.texure-custom-latex')) {
     const code = result.createElement('code');
     code.textContent = widget.querySelector('textarea')?.value || widget.textContent;

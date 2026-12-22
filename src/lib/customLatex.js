@@ -177,7 +177,11 @@ function* scanRanges(source, columnSyntax, includeMath) {
           : environmentEnd(source, tokens.lastIndex, environment);
         if (standard && ['minted', 'lstlisting', 'verbatim'].includes(environment)) continue;
       }
-      yield [tag.index, tokens.lastIndex, true];
+      if (standard && boundary === 'begin' && environment === 'tikzpicture') {
+        yield [tag.index, tokens.lastIndex, true, 'tikz'];
+      } else {
+        yield [tag.index, tokens.lastIndex, true];
+      }
     } else if (verbDelimiter) {
       yield [tag.index, tokens.lastIndex, false];
     } else if (command) {
@@ -271,7 +275,7 @@ export function mapCustomLatex(source, prose, custom, { includeMath = false, ren
       const section = columns.pop();
       output = section.before + renderColumns(output, section.count, source.slice(section.start, end));
     } else {
-      output += custom(source.slice(start, end), block, kind);
+      output += custom(source.slice(start, end), block, kind, start);
     }
     offset = end;
   }
