@@ -17,6 +17,7 @@ function useOutsidePointerDown(ref, onOutside) {
 export default function DropdownMenu({
   label,
   ariaLabel,
+  buttonRef,
   items,
   buttonClassName = '',
   menuClassName = '',
@@ -40,6 +41,8 @@ export default function DropdownMenu({
   return (
     <div ref={rootRef} className="relative">
       <button
+        ref={buttonRef}
+        type="button"
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => setOpen((v) => !v)}
         aria-label={ariaLabel || label}

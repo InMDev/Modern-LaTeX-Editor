@@ -126,7 +126,14 @@ test('built Pages artifact compiles and exports with the in-browser BusyTeX comp
   const source = page.locator('textarea[spellcheck="false"]');
   const fileMenu = page.getByRole('button', { name: 'File menu' });
   const logDialogTitle = page.getByText('LaTeX Compiler Log', { exact: true });
-  const logDialog = page.locator('div.fixed').filter({ has: logDialogTitle });
+  const logDialog = page.getByRole('dialog', { name: 'LaTeX Compiler Log' });
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  const showLogs = settings.getByRole('button', { name: 'Show logs' });
+  const openLogsFromSettings = async () => {
+    await fileMenu.click();
+    await page.getByRole('menuitem', { name: /^Settings/ }).click();
+    await showLogs.click();
+  };
   const logBody = logDialog.locator('pre');
   const closeLog = () => logDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
 
@@ -165,8 +172,11 @@ test('built Pages artifact compiles and exports with the in-browser BusyTeX comp
   });
 
   await test.step('Export the default document as a real PDF', async () => {
+    await page.getByRole('button', { name: 'Rename document' }).click();
+    await page.getByRole('textbox', { name: 'Document name' }).fill('Pages Research');
+    await page.getByRole('textbox', { name: 'Document name' }).press('Enter');
     const result = await exportPdf('default');
-    expect(result.name).toMatch(/\.pdf$/);
+    expect(result.name).toBe('Pages Research.pdf');
     expect(result.pdf.header).toBe('%PDF-');
     expect(result.pdf.size).toBeGreaterThan(2000);
     expect(result.pdf.size).toBeLessThan(20 * 1024 * 1024);
@@ -184,10 +194,6 @@ test('built Pages artifact compiles and exports with the in-browser BusyTeX comp
     await page.getByRole('menuitem', { name: /^Export PDF/ }).click();
     await expect.poll(() => log.dialogs.length, { timeout: compileTimeout, message: 'export failure alert' }).toBeGreaterThan(dialogsBefore);
     expect(log.dialogs.at(-1).message).toMatch(/fail|error/i);
-    if (!(await logDialogTitle.isVisible())) {
-      await fileMenu.click();
-      await page.getByRole('menuitem', { name: /^Logs/ }).click();
-    }
     await expect(logDialogTitle).toBeVisible();
     await expect(logBody).toContainText(brokenMacro, { timeout: compileTimeout });
     await expect(logBody).toContainText(/Undefined control sequence|Emergency stop|no legal \\end found/);
@@ -207,12 +213,15 @@ test('built Pages artifact compiles and exports with the in-browser BusyTeX comp
     expect(result.pdf.text).toContain(recoveredHeading);
     expect(result.pdf.text).not.toContain('Rich Text and Math Demo');
 
-    await fileMenu.click();
-    await page.getByRole('menuitem', { name: /^Logs/ }).click();
+    await openLogsFromSettings();
     await expect(logDialogTitle).toBeVisible();
     await expect(logBody).not.toContainText(brokenMacro, { timeout: compileTimeout });
     await page.screenshot({ path: testInfo.outputPath('recovered-log.png'), fullPage: true });
-    await closeLog();
+    await page.keyboard.press('Escape');
+    await expect(logDialog).toHaveCount(0);
+    await expect(showLogs).toBeFocused();
+    await settings.getByRole('button', { name: 'Done' }).click();
+    await expect(fileMenu).toBeFocused();
   });
 
   await test.step('Only local base-path assets were fetched', async () => {

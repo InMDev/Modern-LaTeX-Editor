@@ -12,6 +12,9 @@ function renderSettings(overrides = {}) {
     onSelectCompilerMode: vi.fn(),
     localCompilerUrl: 'http://localhost:7777',
     onLocalCompilerUrlChange: vi.fn(),
+    autosaveEnabled: true,
+    onToggleAutosave: vi.fn(),
+    onShowLogs: vi.fn(),
     onClose: vi.fn(),
     ...overrides,
   };
@@ -43,6 +46,25 @@ describe('compiler settings dialog', () => {
     expect(screen.getByRole('link', { name: 'Licenses and source' }).getAttribute('href')).toBe(COMPILER_NOTICE_URL);
     fireEvent.click(screen.getByRole('radio', { name: /Local Compiler/ }));
     expect(props.onSelectCompilerMode).toHaveBeenCalledWith('local');
+  });
+
+  it('reflects autosave and delegates toggling it and opening logs', () => {
+    const props = renderSettings();
+    const autosave = screen.getByRole('checkbox', { name: 'Autosave' });
+    expect(autosave.checked).toBe(true);
+    fireEvent.click(autosave);
+    expect(props.onToggleAutosave).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Show logs' }));
+    expect(props.onShowLogs).toHaveBeenCalledOnce();
+  });
+
+  it('shows the storage error and disables autosave without hiding logs', () => {
+    const props = renderSettings({ autosaveDisabled: true, autosaveProblem: 'Browser storage is unavailable.' });
+    const autosave = screen.getByRole('checkbox', { name: 'Autosave' });
+    expect(autosave.disabled).toBe(true);
+    expect(screen.getByRole('alert').textContent).toMatch(/storage is unavailable/);
+    expect(screen.getByRole('button', { name: 'Show logs' }).disabled).toBe(false);
+    expect(props.onToggleAutosave).not.toHaveBeenCalled();
   });
 
   it('closes from either the header or Done', () => {

@@ -3,7 +3,7 @@ import katex from 'katex';
 import { DEFAULT_LATEX } from './constants/math';
 import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
 import {
-  FileText, Code, Download, Type, NotebookPen, Image as ImageIcon, Minus, SquareTerminal, X, FileUp, Save, ImagePlus, RotateCw, Settings
+  Code, Download, Type, NotebookPen, Image as ImageIcon, Minus, SquareTerminal, X, FileUp, Save, ImagePlus, RotateCw, Settings, History
 } from 'lucide-react';
 import RibbonToolbar from './features/Toolbar/RibbonToolbar';
 import DropdownMenu from './features/Toolbar/DropdownMenu';
@@ -22,11 +22,15 @@ import { compileLatexInBrowser } from './lib/browserCompiler';
 import { sanitizeEditorHtml, maybeSanitizeEditorHtml } from './lib/sanitize';
 import { putImageFile, getImageRecord } from './lib/idb';
 import { inferRequiredPackages, ensureUsePackagesInPreamble } from './lib/preamble';
-import { pickTexFile, readFileText, writeFileText, isOpenFilePickerSupported } from './lib/fsAccess';
+import { pickTexFile, writeFileText, isOpenFilePickerSupported } from './lib/fsAccess';
 import { useCompilerPreferences } from './features/compiler/useCompilerPreferences';
 import CompilerSettingsDialog from './features/compiler/CompilerSettingsDialog';
 import CompilerLogDialog from './features/compiler/CompilerLogDialog';
-import { normalizeLatexForPdf, pdfFilename } from './features/compiler/pdfDocument';
+import { normalizeLatexForPdf } from './features/compiler/pdfDocument';
+
+import { DEFAULT_NAME, documentName, downloadName } from './features/documents/workspace';
+import { useDocumentWorkspace } from './features/documents/useDocumentWorkspace';
+import { DocumentTitle, RecoveryDialog, HistoryDialog } from './features/documents/DocumentControls';
 
 // --- ENV FLAGS ---
 // Enable when the env var is the string 'true'.
@@ -78,6 +82,12 @@ export default function LiveLatexEditor() {
   const [compileSummary, setCompileSummary] = useState('');
   const [activeFileHandle, setActiveFileHandle] = useState(null);
   const [activeFilePath, setActiveFilePath] = useState('');
+  const [docName, setDocName] = useState(DEFAULT_NAME);
+  const [renaming, setRenaming] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [documentBusy, setDocumentBusy] = useState(false);
+  const documentAction = useRef(false);
+  const documents = useDocumentWorkspace({ name: docName, source: latexCode });
   const [saving, setSaving] = useState(false);
   const [imageImportOpen, setImageImportOpen] = useState(false);
   const [imageImportUrl, setImageImportUrl] = useState('');
@@ -103,6 +113,7 @@ export default function LiveLatexEditor() {
   const compilerModeRef = useRef(compilerMode);
   compilerModeRef.current = compilerMode;
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const fileMenuTrigger = useRef(null);
 
   const splitContainerRef = useRef(null);
   const splitDraggingRef = useRef(false);
@@ -116,13 +127,42 @@ export default function LiveLatexEditor() {
   const pdfReqIdRef = useRef(0);
   const pdfDebounceRef = useRef(null);
 
-  const docName = (() => {
-    const fromPath = (activeFilePath || '').split('/').pop();
-    if (fromPath) return fromPath;
-    const fromHandle = activeFileHandle?.name;
-    if (fromHandle) return fromHandle;
-    return 'Untitled';
-  })();
+  const applyDocument = (doc) => {
+    lastSource.current = null;
+    savedSelectionRef.current = null;
+    setRenaming(false);
+    setLatexCode(doc.source);
+    latexCodeRef.current = doc.source;
+    setDocName(doc.name);
+    setActiveFileHandle(null);
+    setActiveFilePath('');
+    const html = sanitizeEditorHtml(latexToHtml(doc.source));
+    setHtmlContent(html);
+    if (visualEditorRef.current) visualEditorRef.current.innerHTML = html;
+    clearImageSelection();
+  };
+
+  const runDocumentAction = async (action) => {
+    if (documentAction.current) return;
+    documentAction.current = true;
+    setDocumentBusy(true);
+    try { return await action(); } finally {
+      documentAction.current = false;
+      setDocumentBusy(false);
+    }
+  };
+
+  const downloadDocument = (doc) => {
+    const blob = new Blob([doc.source], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = downloadName(doc.name, 'tex');
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   useEffect(() => {
     if (ENABLE_PDF_VIEW) return;
@@ -1855,6 +1895,7 @@ export default function LiveLatexEditor() {
       input.accept = accept;
       input.multiple = multiple;
       input.onchange = () => resolve(Array.from(input.files || []));
+      input.oncancel = () => resolve([]);
       input.click();
     });
   };
@@ -1948,7 +1989,7 @@ export default function LiveLatexEditor() {
     if (!ENABLE_RTEX) {
       setCompileStatus('idle');
       setCompileSummary('Diagnostics unavailable');
-      setLogText('Compiler diagnostics are disabled or unavailable.\n\nTo enable diagnostics, you can:\n1. Choose "In-Browser WASM" in File -> Settings and open Logs to compile in your browser.\n2. Choose "Local Compiler" in File -> Settings and use a secured local compiler helper.\n3. Enable VITE_ENABLE_RTEX in your .env.local configuration file.');
+      setLogText('Compiler diagnostics are disabled or unavailable.\n\nTo enable diagnostics, you can:\n1. Choose "In-Browser WASM" in File -> Settings, then click Show logs to compile in your browser.\n2. Choose "Local Compiler" in File -> Settings and use a secured local compiler helper.\n3. Enable VITE_ENABLE_RTEX in your .env.local configuration file.');
       return;
     }
     try {
@@ -2028,45 +2069,41 @@ export default function LiveLatexEditor() {
     }
   };
 
-  const openFile = async () => {
+  const openFile = () => runDocumentAction(async () => {
     try {
+      let handle = null;
+      let file;
       if (!isOpenFilePickerSupported()) {
-        // Fallback: can open a file but cannot keep a writable handle.
         const files = await pickLocalFiles({ accept: '.tex,.txt,text/plain', multiple: false });
-        const f = files?.[0];
-        if (!f) return;
-        const text = await f.text();
-        setLatexCode(text);
-        setActiveFileHandle(null);
-        setActiveFilePath(f.name || '');
-        return;
+        file = files?.[0];
+      } else {
+        handle = await pickTexFile();
+        if (handle) file = await handle.getFile();
       }
-      const handle = await pickTexFile();
-      if (!handle) return;
-      const text = await readFileText(handle);
-      setLatexCode(text);
-      setActiveFileHandle(handle);
-      setActiveFilePath(handle.name || '');
+      if (!file) return;
+      const next = { name: documentName(file.name) || DEFAULT_NAME, source: await file.text() };
+      const apply = () => {
+        applyDocument(next);
+        setActiveFileHandle(handle);
+        setActiveFilePath(file.name);
+      };
+      if (documents.workspace && !documents.problem) {
+        await documents.switchDocument(next, apply);
+      } else if (window.confirm('Browser recovery is unavailable. Replace the current document?')) {
+        apply();
+      }
     } catch (e) {
       if (e?.name === 'AbortError') return;
       console.warn('Open file failed', e);
       alert(`Open file failed.\n\n${String(e?.message || e)}`);
     }
-  };
+  });
 
   const saveCurrentFile = async () => {
     if (!activeFileHandle) {
       try {
-        const name = (activeFilePath || 'document.tex').replace(/[\\/:*?"<>|]+/g, '_');
-        const blob = new Blob([latexCode], { type: 'text/plain;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        URL.revokeObjectURL(url);
-        a.remove();
+        downloadDocument({ name: docName, source: latexCode });
+        documents.markExported({ name: docName, source: latexCode });
       } catch (e) {
         alert(`Save is unavailable in this browser/context.\n\n${String(e?.message || e)}`);
       }
@@ -2076,6 +2113,7 @@ export default function LiveLatexEditor() {
     setSaving(true);
     try {
       await writeFileText(activeFileHandle, latexCode);
+      documents.markExported({ name: docName, source: latexCode });
     } catch (e) {
       console.warn('Save failed', e);
       alert(`Save failed.\n\n${String(e?.message || e)}`);
@@ -2266,7 +2304,7 @@ export default function LiveLatexEditor() {
 
     const exportLatex = normalizeLatexForPdf(latexCode);
 
-    const filename = pdfFilename(exportLatex);
+    const filename = downloadName(docName, 'pdf');
 
     const triggerDownload = (blob) => {
       const url = window.URL.createObjectURL(blob);
@@ -2310,18 +2348,34 @@ export default function LiveLatexEditor() {
 
   return (
     <React.Fragment>
+    {documents.recovering && <RecoveryDialog draft={documents.workspace.draft} busy={documentBusy || documents.pending} problem={documents.problem}
+      onRestore={() => runDocumentAction(() => documents.recover(applyDocument))} onDecline={() => runDocumentAction(documents.decline)}
+      onDownload={() => downloadDocument(documents.workspace.draft.doc)} />}
+    {historyOpen && <HistoryDialog draft={documents.workspace?.draft} versions={documents.workspace?.versions || []} current={{ name: docName, source: latexCode }} busy={documentBusy || documents.pending} problem={documents.problem}
+      onClose={() => { setHistoryOpen(false); documents.clearProblem(); }} onSave={() => runDocumentAction(documents.snapshot)}
+      onRestore={(version) => runDocumentAction(async () => {
+        if (await documents.restore(version, applyDocument)) setHistoryOpen(false);
+      })} />}
     <div className="flex flex-col h-screen bg-slate-50 font-sans text-slate-800">
       {/* Header */}
-      <header className="flex items-center justify-between px-6 py-2 bg-white border-b border-slate-200 shadow-sm z-20">
+      <header className="z-20 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 shadow-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:px-6">
         <div className="flex items-center gap-3 min-w-0">
           <div className="bg-blue-600 p-1.5 rounded-lg text-white flex-shrink-0">
             <NotebookPen size={22} />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <h1 className="font-semibold text-[15px] leading-tight truncate">{docName}</h1>
+              <DocumentTitle disabled={documentBusy} name={docName} renaming={renaming} setRenaming={setRenaming} onRename={(name) => {
+                setDocName(name);
+                setActiveFileHandle(null);
+                setActiveFilePath('');
+              }} />
               {saving && <span className="text-[11px] text-slate-500">Saving…</span>}
             </div>
+            <p role={documents.problem ? 'alert' : 'status'} className={`mt-0.5 max-w-72 text-[11px] ${documents.problem ? 'text-red-700' : 'text-slate-500'}`}>
+              {documents.problem || (!documents.ready ? 'Opening browser storage…' : documents.recovering ? 'Recovery available' :
+                !documents.workspace?.enabled ? 'Autosave off' : documents.dirty ? 'Unsaved changes' : documents.workspace?.draft && !documents.pending ? 'Autosaved on this browser' : 'Autosave on this browser')}
+            </p>
             {exporting && (
               <div role="status" className="text-xs text-slate-500">
                 {compilerMode === 'wasm' && compileStatus === 'checking' ? compileSummary : 'Exporting PDF…'}
@@ -2331,12 +2385,14 @@ export default function LiveLatexEditor() {
               <DropdownMenu
                 label="File"
                 ariaLabel="File menu"
+                buttonRef={fileMenuTrigger}
                 items={[
                   {
                     key: 'open',
                     label: 'Open…',
                     subtle: 'Open a .tex/.txt file',
                     icon: FileUp,
+                    disabled: !documents.ready || documents.recovering || documentBusy,
                     onSelect: openFile,
                   },
                   {
@@ -2347,7 +2403,6 @@ export default function LiveLatexEditor() {
                     disabled: saving,
                     onSelect: saveCurrentFile,
                   },
-                  { type: 'separator' },
                   {
                     key: 'export-pdf',
                     label: exporting ? 'Exporting…' : 'Export PDF',
@@ -2357,23 +2412,13 @@ export default function LiveLatexEditor() {
                     onSelect: exportAsPDF,
                   },
                   {
-                    key: 'logs',
-                    label: 'Logs',
-                    subtle:
-                      compileStatus === 'error'
-                        ? compileSummary || 'Compiler error'
-                        : compileStatus === 'checking'
-                          ? 'Checking…'
-                          : compileSummary || 'Show compiler log',
-                    icon: FileText,
-                    onSelect: showCompileLog,
-                  },
-                  {
                     key: 'settings',
                     label: 'Settings…',
-                    subtle: 'Configure LaTeX compiler',
                     icon: Settings,
-                    onSelect: () => setSettingsOpen(true),
+                    onSelect: () => {
+                      fileMenuTrigger.current?.focus();
+                      setSettingsOpen(true);
+                    },
                   },
                 ]}
               />
@@ -2381,8 +2426,8 @@ export default function LiveLatexEditor() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
+        <div className="col-span-2 row-start-2 flex flex-col items-center gap-2 justify-self-center sm:col-span-1 sm:col-start-2 sm:row-start-1">
+          <div role="group" aria-label="Editor view" className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
             {[
               { key: 'latex', label: 'Source' },
               { key: 'both', label: 'Split' },
@@ -2391,6 +2436,8 @@ export default function LiveLatexEditor() {
             ].map(({ key, label }) => (
               <button
                 key={key}
+                type="button"
+                aria-pressed={activeTab === key}
                 onClick={() => setActiveTab(key)}
                 className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all ${
                   activeTab === key ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600 hover:text-slate-800'
@@ -2421,6 +2468,7 @@ export default function LiveLatexEditor() {
           )}
         </div>
 
+        <div className="col-start-2 row-start-1 flex items-center gap-2 justify-self-end sm:col-start-3">
         {SHOW_STATUS_BUTTON && (
           <button
             onClick={showCompileLog}
@@ -2447,10 +2495,17 @@ export default function LiveLatexEditor() {
             Status
           </button>
         )}
+        <button type="button" aria-label="Version history" title="Version history"
+          disabled={!documents.workspace || documents.recovering || documentBusy}
+          onClick={() => setHistoryOpen(true)}
+          className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50">
+          <History size={19} aria-hidden="true" />
+        </button>
+        </div>
       </header>
 
       {/* Main Content */}
-      <div ref={splitContainerRef} className="flex flex-1 overflow-hidden relative">
+      <div ref={splitContainerRef} inert={documentBusy ? '' : undefined} className="flex flex-1 overflow-hidden relative">
         
         {/* LEFT: LaTeX */}
         {(activeTab === 'latex' || activeTab === 'both') && (
@@ -2897,6 +2952,20 @@ export default function LiveLatexEditor() {
         </div>
       </div>
     )}
+    {settingsOpen && (
+      <CompilerSettingsDialog
+        compilerMode={compilerMode}
+        onSelectCompilerMode={selectCompilerMode}
+        localCompilerUrl={localCompilerUrl}
+        onLocalCompilerUrlChange={changeLocalCompilerUrl}
+        autosaveEnabled={Boolean(documents.workspace?.enabled)}
+        autosaveDisabled={!documents.workspace || documents.recovering || documentBusy || Boolean(documents.problem)}
+        autosaveProblem={documents.problem}
+        onToggleAutosave={() => runDocumentAction(documents.toggle)}
+        onShowLogs={showCompileLog}
+        onClose={() => setSettingsOpen(false)}
+      />
+    )}
     {logOpen && (
       <CompilerLogDialog
         loading={logLoading}
@@ -2904,15 +2973,6 @@ export default function LiveLatexEditor() {
         compileSummary={compileSummary}
         logText={logText}
         onClose={() => setLogOpen(false)}
-      />
-    )}
-    {settingsOpen && (
-      <CompilerSettingsDialog
-        compilerMode={compilerMode}
-        onSelectCompilerMode={selectCompilerMode}
-        localCompilerUrl={localCompilerUrl}
-        onLocalCompilerUrlChange={changeLocalCompilerUrl}
-        onClose={() => setSettingsOpen(false)}
       />
     )}
     </React.Fragment>

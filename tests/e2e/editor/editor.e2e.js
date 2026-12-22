@@ -85,6 +85,85 @@ test('source and visual edits stay synchronized across views', async ({ page }, 
   });
 });
 
+test('editor views are centered in the header on desktop and mobile', async ({ page }, testInfo) => {
+  const header = page.getByRole('banner');
+  const source = header.getByRole('button', { name: 'Source', exact: true });
+  const split = header.getByRole('button', { name: 'Split', exact: true });
+  const visual = header.getByRole('button', { name: 'Visual', exact: true });
+  const history = header.getByRole('button', { name: 'Version history' });
+  const title = header.getByRole('button', { name: 'Rename document' });
+
+  await title.click();
+  const name = header.getByRole('textbox', { name: 'Document name' });
+  await name.fill('A long document name that should not shift the view controls to the right');
+  await name.press('Enter');
+
+  for (const width of [1440, 640, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [bar, first, middle, last, right, left] = await Promise.all(
+      [header, source, split, visual, history, title].map((item) => item.boundingBox()),
+    );
+    const center = (first.x + last.x + last.width) / 2;
+    expect(Math.abs(center - (bar.x + bar.width / 2))).toBeLessThanOrEqual(1);
+    expect(middle.y).toBe(first.y);
+    expect(last.y).toBe(first.y);
+    expect(right.x + right.width / 2).toBeGreaterThan(bar.x + bar.width / 2);
+    if (width < 640) {
+      expect(first.y).toBeGreaterThanOrEqual(right.y + right.height);
+      expect(first.y).toBeGreaterThanOrEqual(left.y + left.height);
+    } else {
+      expect(left.x + left.width).toBeLessThan(first.x);
+      expect(last.x + last.width).toBeLessThan(right.x);
+    }
+    await page.screenshot({ path: testInfo.outputPath('header-' + width + '.png'), clip: bar });
+  }
+
+  await source.click();
+  await expect(source).toHaveAttribute('aria-pressed', 'true');
+  await visual.click();
+  await expect(visual).toHaveAttribute('aria-pressed', 'true');
+  await split.click();
+  await expect(split).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('File menu has four actions and Settings remembers the autosave checkbox', async ({ page }, testInfo) => {
+  const openMenu = () => page.getByRole('button', { name: 'File menu' }).click();
+  const menu = page.getByRole('menu');
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  const autosave = settings.getByRole('checkbox', { name: 'Autosave' });
+  const openSettings = async () => {
+    await openMenu();
+    await menu.getByRole('menuitem', { name: /^Settings/ }).click();
+  };
+
+  await openMenu();
+  const items = menu.getByRole('menuitem');
+  await expect(items).toHaveCount(4);
+  await expect(items.nth(0)).toContainText('Open');
+  await expect(items.nth(1)).toContainText('Save');
+  await expect(items.nth(2)).toContainText('Export PDF');
+  await expect(items.nth(3)).toContainText('Settings');
+  await page.screenshot({ path: testInfo.outputPath('file-menu.png') });
+  await items.nth(3).click();
+
+  await expect(autosave).toBeChecked();
+  await expect(settings.getByRole('button', { name: 'Show logs' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('settings.png') });
+  await autosave.click();
+  await expect(autosave).not.toBeChecked();
+  await settings.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByText('Autosave off')).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText('Autosave off')).toBeVisible();
+  await openSettings();
+  await expect(autosave).not.toBeChecked();
+  await autosave.click();
+  await expect(autosave).toBeChecked();
+  await settings.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByText('Autosaved on this browser')).toBeVisible();
+});
+
 test('source syntax colors stay aligned while editing and scrolling', async ({ page }, testInfo) => {
   const source = page.getByRole('textbox', { name: 'LaTeX source' });
   const highlight = page.locator('.source-editor__highlight');
@@ -197,7 +276,7 @@ test('Save downloads the edited source', async ({ page }, testInfo) => {
     page.waitForEvent('download'),
     page.getByRole('menuitem', { name: /^Save\b/ }).click(),
   ]);
-  expect(download.suggestedFilename()).toBe('document.tex');
+  expect(download.suggestedFilename()).toBe('Untitled.tex');
   expect(await readFile(await download.path(), 'utf8')).toBe(documentText);
   await download.saveAs(testInfo.outputPath('document.tex'));
 });
@@ -263,7 +342,7 @@ test('local dev exports a real PDF with default settings and no compiler service
     await testInfo.attach('compiler-log', { body: log, contentType: 'text/plain' });
     throw new Error(`${outcome.alert}\n${log}\nBlocked requests: ${blocked.map((url) => new URL(url).pathname).join(', ')}`);
   }
-  expect(outcome.download.suggestedFilename()).toBe('document.pdf');
+  expect(outcome.download.suggestedFilename()).toBe('Untitled.pdf');
   const exportedPath = testInfo.outputPath('local-export.pdf');
   await outcome.download.saveAs(exportedPath);
   const pdf = inspectPdf(await readFile(exportedPath));

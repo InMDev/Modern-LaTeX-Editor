@@ -40,7 +40,7 @@ describe('CompilerSettings Integration', () => {
     fireEvent.click(settingsOption);
 
     // Expect settings modal to be open
-    expect(screen.getByText('Compiler Settings')).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
     expect(screen.getByText('Compilation Engine')).toBeTruthy();
   });
 
@@ -77,7 +77,7 @@ describe('CompilerSettings Integration', () => {
 
     // Close Modal
     fireEvent.click(screen.getByRole('button', { name: /done/i }));
-    expect(screen.queryByText('Compiler Settings')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
   });
 
   it('routes compilation request to local compiler when selected', async () => {

@@ -1,13 +1,17 @@
 import React from 'react';
 import { X } from 'lucide-react';
+import { useModalDialog } from './useModalDialog';
 
 export default function CompilerLogDialog({ loading, compilerMode, compileSummary, logText, onClose }) {
+  const dialog = useModalDialog();
   return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-        <div className="w-[90vw] max-w-3xl max-h-[80vh] bg-white rounded-lg shadow-xl border border-slate-200 flex flex-col">
+      <dialog ref={dialog} aria-labelledby="compiler-log-title" onCancel={(event) => { event.preventDefault(); onClose(); }}
+        className="m-auto w-[90vw] max-w-3xl rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xl backdrop:bg-black/40">
+        <div className="flex max-h-[80dvh] flex-col">
           <div className="flex items-center justify-between px-4 py-2 border-b border-slate-200">
-            <div className="text-sm font-semibold text-slate-700">LaTeX Compiler Log</div>
+            <h2 id="compiler-log-title" className="text-sm font-semibold text-slate-700">LaTeX Compiler Log</h2>
             <button
+              type="button"
               className="p-1 rounded hover:bg-slate-100"
               onClick={onClose}
               title="Close"
@@ -26,6 +30,7 @@ export default function CompilerLogDialog({ loading, compilerMode, compileSummar
           </div>
           <div className="px-4 py-2 border-t border-slate-200 flex justify-end">
             <button
+              type="button"
               className="px-3 py-1.5 text-xs rounded bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200"
               onClick={onClose}
             >
@@ -33,6 +38,6 @@ export default function CompilerLogDialog({ loading, compilerMode, compileSummar
             </button>
           </div>
         </div>
-      </div>
+      </dialog>
   );
 }

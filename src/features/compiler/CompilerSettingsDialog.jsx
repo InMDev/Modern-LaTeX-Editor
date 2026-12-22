@@ -1,33 +1,51 @@
 import React from 'react';
-import { Settings, X } from 'lucide-react';
+import { FileText, Settings, X } from 'lucide-react';
 import { BROWSER_COMPILER_FIRST_LOAD_MB } from '../../lib/browserCompiler';
 import { STATIC_PAGES, COMPILER_NOTICE_URL } from './useCompilerPreferences';
+import { useModalDialog } from './useModalDialog';
 
 export default function CompilerSettingsDialog({
   compilerMode,
   onSelectCompilerMode,
   localCompilerUrl,
   onLocalCompilerUrlChange,
+  autosaveEnabled,
+  autosaveDisabled,
+  autosaveProblem,
+  onToggleAutosave,
+  onShowLogs,
   onClose,
 }) {
+  const dialog = useModalDialog();
   return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-        <div className="w-[92vw] max-w-md bg-white rounded-lg shadow-xl border border-slate-200 flex flex-col">
+      <dialog ref={dialog} aria-labelledby="settings-title" onCancel={(event) => { event.preventDefault(); onClose(); }}
+        className="m-auto max-h-[90dvh] w-[92vw] max-w-md overflow-auto rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xl backdrop:bg-black/40">
           <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-200">
-            <div className="text-sm font-semibold text-slate-700 flex items-center gap-2">
-              <Settings size={16} /> Compiler Settings
-            </div>
+            <h2 id="settings-title" className="text-sm font-semibold text-slate-700 flex items-center gap-2">
+              <Settings size={16} aria-hidden="true" /> Settings
+            </h2>
             <button
               className="p-1 rounded hover:bg-slate-100"
               onClick={onClose}
+              type="button"
+              aria-label="Close settings"
               title="Close"
             >
               <X size={16} />
             </button>
           </div>
           <div className="p-4 flex flex-col gap-4">
-            <div>
-              <label className="text-xs font-semibold text-slate-600 block mb-2">Compilation Engine</label>
+            <section aria-labelledby="editor-settings-title" className="border-b border-slate-200 pb-4">
+              <h3 id="editor-settings-title" className="mb-2 text-xs font-semibold text-slate-600">Editor</h3>
+              <label className="flex w-fit items-center gap-2 text-sm font-medium text-slate-800">
+                <input type="checkbox" className="accent-blue-600" checked={Boolean(autosaveEnabled)}
+                  disabled={autosaveDisabled} onChange={onToggleAutosave} />
+                Autosave
+              </label>
+              {autosaveProblem && <p role="alert" className="mt-2 text-xs text-red-700">{autosaveProblem}</p>}
+            </section>
+            <fieldset>
+              <legend className="mb-2 text-xs font-semibold text-slate-600">Compilation Engine</legend>
               <div className="flex flex-col gap-2">
                 <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
                   <input
@@ -41,7 +59,7 @@ export default function CompilerSettingsDialog({
                   <div>
                     <span className="font-medium text-slate-800">In-Browser WASM (Experimental)</span>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Compiles with pdfLaTeX (BusyTeX, TeX Live recommended) in a Web Worker; the browser compiler does not send your source to a compilation service. The first compile downloads about {BROWSER_COMPILER_FIRST_LOAD_MB} MB, which the browser then caches. Nothing is downloaded until you export, preview or open Logs. BibTeX, Biber and packages outside TeX Live recommended are not available.{' '}
+                      Compiles with pdfLaTeX (BusyTeX, TeX Live recommended) in a Web Worker; the browser compiler does not send your source to a compilation service. The first compile downloads about {BROWSER_COMPILER_FIRST_LOAD_MB} MB, which the browser then caches. Nothing is downloaded until you export, preview or choose Show logs. BibTeX, Biber and packages outside TeX Live recommended are not available.{' '}
                       <a href={COMPILER_NOTICE_URL} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Licenses and source</a>
                     </p>
                   </div>
@@ -79,7 +97,7 @@ export default function CompilerSettingsDialog({
                   </label>
                 )}
               </div>
-            </div>
+            </fieldset>
 
             {compilerMode === 'local' && (
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-md flex flex-col gap-2">
@@ -97,8 +115,12 @@ export default function CompilerSettingsDialog({
               </div>
             )}
 
-            <div className="flex justify-end pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+              <button type="button" onClick={onShowLogs} className="inline-flex items-center gap-2 rounded border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50">
+                <FileText size={14} aria-hidden="true" /> Show logs
+              </button>
               <button
+                type="button"
                 className="px-4 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 text-xs font-medium"
                 onClick={onClose}
               >
@@ -106,7 +128,6 @@ export default function CompilerSettingsDialog({
               </button>
             </div>
           </div>
-        </div>
-      </div>
+      </dialog>
   );
 }

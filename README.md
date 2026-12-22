@@ -26,11 +26,19 @@ npm run build
 npm run preview
 ```
 
+## Documents and recovery
+
+Click the document name to rename it. Enter confirms the name and Escape cancels. Renaming an opened file changes the name for downloads; it does not rename the original file on your computer. Once renamed, Save downloads a `.tex` copy instead of overwriting the original. PDF downloads use the same name.
+
+Autosave keeps the current source in this browser, separately for each site and app path. It does not synchronize devices or write to your disk file. When you reopen Texure, choose whether to restore the saved draft. Choosing to keep the current document moves the draft into local version history. Open the clock icon in the top-right corner to compare saved source with the current document and restore a version. History includes the latest autosave and, while editing, periodic checkpoints roughly 30 seconds apart. Up to 20 previous versions are retained, including up to 10 automatic checkpoints; manual versions are kept ahead of automatic checkpoints. Restore first saves the document being replaced. Uncheck **Autosave** in **File → Settings** to stop background drafts. Manual versions remain available.
+
+Browser storage can be cleared, denied, or evicted, so download important work as a backup. The last edit may not survive a sudden close before autosave completes. If two tabs edit the same local workspace, a stale tab warns instead of overwriting a newer draft; download its copy before reloading.
+
 ## Export a PDF
 
 Open the File menu and choose Export PDF. By default, BusyTeX runs pdfLaTeX in a browser worker and does not send your LaTeX source to a compiler service. If you saved a different compiler choice, open Settings in the File menu and select In-Browser WASM.
 
-The first export downloads about 227 MiB of compiler files and TeX Live Recommended data. The browser compiler disables shell escape and does not run BibTeX or Biber. It does not load separate project files or images stored in the editor. If LaTeX reports a missing package or another error, open Logs in the File menu.
+The first export downloads about 227 MiB of compiler files and TeX Live Recommended data. The browser compiler disables shell escape and does not run BibTeX or Biber. It does not load separate project files or images stored in the editor. If LaTeX reports a missing package or another error, choose **File → Settings → Show logs**.
 
 The [bundled local compiler helper](scripts/local-compiler.js) listens on all interfaces, accepts requests without authentication, and runs TeX without a sandbox. Do not start it until you restrict access and sandbox it. BusyTeX does not need it.
 
