@@ -8,6 +8,7 @@ export function useProject() {
   const [saving, setSaving] = useState(false);
   const latest = useRef(null);
   const durable = useRef(null);
+  const exported = useRef(null);
   const queue = useRef(Promise.resolve());
 
   useEffect(() => {
@@ -21,10 +22,11 @@ export function useProject() {
       if (!open) return;
       setProblem('Could not recover the project. ' + error.message);
       latest.current = createProject('Untitled project', []);
+      exported.current = latest.current;
       setProject(latest.current);
     });
     function warn(event) {
-      if (!latest.current || durable.current?.project === latest.current) return;
+      if (!latest.current || exported.current === latest.current || durable.current?.project === latest.current) return;
       event.preventDefault();
       event.returnValue = '';
     }
@@ -49,5 +51,5 @@ export function useProject() {
     finally { if (queue.current === work) setSaving(false); }
   }, []);
 
-  return { project, applyProject, latest, saving, problem };
+  return { project, applyProject, latest, saving, problem, markExported: value => { exported.current = value; } };
 }

@@ -25,7 +25,7 @@ function Asset({ file }) {
 }
 
 export default function ProjectEditor() {
-  const { project, applyProject, latest, saving, problem } = useProject();
+  const { project, applyProject, latest, saving, problem, markExported } = useProject();
   const folderRef = useRef(null);
   const uploadRef = useRef(null);
   const sourceRef = useRef(null);
@@ -92,6 +92,7 @@ export default function ProjectEditor() {
           const url = URL.createObjectURL(projectZip(project));
           const link = document.createElement('a');
           link.href = url; link.download = project.name + '.zip'; link.click();
+          markExported(project);
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         })}>Export project</button>
         <button className={button} disabled={!project.rootPath || compiling} onClick={compile}>Preview PDF</button>
