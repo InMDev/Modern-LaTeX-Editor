@@ -96,6 +96,25 @@ function literalEnd(source, from, environment) {
   return at < 0 ? source.length : at + closing.length;
 }
 
+// Resolve only file arguments. Examples in comments and literal environments stay untouched.
+export function* embeddedImageReferences(source) {
+  const tokens = new RegExp(syntax);
+  for (let token; (token = tokens.exec(source));) {
+    const [, boundary, environment, , , command] = token;
+    if (boundary === 'begin' && literalEnvironments.has(environment)) {
+      tokens.lastIndex = literalEnd(source, tokens.lastIndex, environment);
+    } else if (command === 'includegraphics') {
+      let open = nextArgument(source, tokens.lastIndex);
+      if (source[open] === '[') open = nextArgument(source, argumentEnd(source, open));
+      if (source[open] !== '{') continue;
+      const end = argumentEnd(source, open);
+      const id = /^texure-image:([\w-]+)$/.exec(source.slice(open + 1, end - 1))?.[1];
+      if (id && source[end - 1] === '}') yield { start: open + 1, end: end - 1, id };
+      tokens.lastIndex = end;
+    }
+  }
+}
+
 function environmentEnd(source, from, environment) {
   const tokens = new RegExp(syntax);
   tokens.lastIndex = from;
@@ -177,7 +196,11 @@ function* scanRanges(source, columnSyntax, includeMath) {
           : environmentEnd(source, tokens.lastIndex, environment);
         if (standard && ['minted', 'lstlisting', 'verbatim'].includes(environment)) continue;
       }
-      yield [tag.index, tokens.lastIndex, true];
+      if (standard && boundary === 'begin' && environment === 'tikzpicture') {
+        yield [tag.index, tokens.lastIndex, true, 'tikz'];
+      } else {
+        yield [tag.index, tokens.lastIndex, true];
+      }
     } else if (verbDelimiter) {
       yield [tag.index, tokens.lastIndex, false];
     } else if (command) {
@@ -271,7 +294,7 @@ export function mapCustomLatex(source, prose, custom, { includeMath = false, ren
       const section = columns.pop();
       output = section.before + renderColumns(output, section.count, source.slice(section.start, end));
     } else {
-      output += custom(source.slice(start, end), block, kind);
+      output += custom(source.slice(start, end), block, kind, start);
     }
     offset = end;
   }
@@ -281,10 +304,17 @@ export function mapCustomLatex(source, prose, custom, { includeMath = false, ren
 const headingLevels = ['part', 'chapter', 'section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph'];
 const linkKinds = new Map([
   ['label', 'label'], ['ref', 'reference'], ['pageref', 'reference'], ['eqref', 'reference'], ['autoref', 'reference'],
-  ['cite', 'citation'], ['citep', 'citation'], ['citet', 'citation'], ['bibitem', 'bibliography'],
+  ['bibitem', 'bibliography'],
+  ...('cite Cite citep Citet Citep citet citealp citealt citeauthor Citeauthor citeyear citeyearpar ' +
+    'nocite autocite Autocite parencite Parencite textcite Textcite footcite footfullcite fullcite supercite smartcite ' +
+    'cites Cites parencites Parencites textcites Textcites autocites Autocites footcites smartcites')
+    .split(' ').map(command => [command, 'citation']),
 ]);
 
-export function documentOutline(source) {
+const bibCommands = new Set(['bibliography', 'bibliographystyle', 'addbibresource', 'printbibliography', 'usepackage', 'RequirePackage', 'input', 'include', 'subfile']);
+
+export function documentOutline(source, withBibliography = false) {
+  const directives = [];
   const pairs = new Map();
   const stack = [];
   const commands = [];
@@ -294,7 +324,11 @@ export function documentOutline(source) {
     const [raw, boundary, environment, , , command] = token;
     if (boundary === 'begin' && literalEnvironments.has(environment)) {
       tokens.lastIndex = literalEnd(source, tokens.lastIndex, environment);
-    } else if (command && (headingLevels.includes(command) || linkKinds.has(command))) {
+    } else if (withBibliography && boundary && environment === 'document') {
+      directives.push({ command: boundary, start: token.index, end: tokens.lastIndex });
+    } else if (withBibliography && command === 'printbibliography') {
+      directives.push({ command, start: token.index, end: tokens.lastIndex });
+    } else if (command && (headingLevels.includes(command) || linkKinds.has(command) || (withBibliography && bibCommands.has(command)))) {
       commands.push({ command, start: token.index, after: tokens.lastIndex });
     } else if (raw === '{' || raw === '[') {
       stack.push(token.index);
@@ -307,20 +341,27 @@ export function documentOutline(source) {
   const links = [];
   for (const { command, start, after } of commands) {
     let open = nextArgument(source, after);
-    while (source[open] === '[' && pairs.has(open)) open = nextArgument(source, pairs.get(open) + 1);
-    if (source[open] !== '{' || !pairs.has(open)) continue;
-    const end = pairs.get(open) + 1;
-    const argument = source.slice(open + 1, end - 1);
-    const level = headingLevels.indexOf(command);
-    if (level >= 0) {
-      headings.push({ start, end, level, name: argument.trim() || '(Untitled)' });
-    } else {
-      for (const key of argument.matchAll(/[^,\s][^,]*/g)) {
-        const name = key[0].trimEnd();
-        const keyStart = open + 1 + key.index;
-        links.push({ start, end, name, keyStart, keyEnd: keyStart + name.length, kind: linkKinds.get(command), command });
+    do {
+      while (source[open] === '[' && pairs.has(open)) open = nextArgument(source, pairs.get(open) + 1);
+      if (source[open] !== '{' || !pairs.has(open)) break;
+      const end = pairs.get(open) + 1;
+      const argument = source.slice(open + 1, end - 1);
+      const level = headingLevels.indexOf(command);
+      if (bibCommands.has(command)) {
+        directives.push({ command, start, end, argument });
+      } else if (level >= 0) {
+        headings.push({ start, end, level, name: argument.trim() || '(Untitled)' });
+      } else {
+        // Keep original offsets for citation lists with comments between keys.
+        const keys = argument.replace(/%[^\r\n]*/g, comment => ' '.repeat(comment.length));
+        for (const key of keys.matchAll(/[^,\s][^,]*/g)) {
+          const name = key[0].trimEnd();
+          const keyStart = open + 1 + key.index;
+          links.push({ start, end, name, keyStart, keyEnd: keyStart + name.length, kind: linkKinds.get(command), command });
+        }
       }
-    }
+      open = nextArgument(source, end);
+    } while (linkKinds.get(command) === 'citation' && command.toLowerCase().endsWith('cites'));
   }
-  return { headings, links };
+  return withBibliography ? { headings, links, directives } : { headings, links };
 }

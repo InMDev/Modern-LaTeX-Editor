@@ -19,7 +19,12 @@ export const inferRequiredPackages = (latexBody) => {
   if (/\\begin\{justify\}|\\justifying\b|\\justify\{/.test(body)) required.add('ragged2e');
   if (/\\href\{|\\url\{|\\hyperref\[/.test(body)) required.add('hyperref');
   if (/\\begin\{minted\}|\\mintinline\b|\\begin\{lstlisting\}|\\lstinline\b/.test(body)) required.add('listings');
-  if (body.includes('multicols') && [...customLatexRanges(String(latexBody))].some(range => range[3] === 'columns-open')) required.add('multicol');
+  if (body.includes('multicols') || body.includes('tikzpicture')) {
+    for (const [, , , kind] of customLatexRanges(String(latexBody))) {
+      if (kind === 'columns-open') required.add('multicol');
+      if (kind === 'tikz') required.add('tikz');
+    }
+  }
   return Array.from(required);
 };
 

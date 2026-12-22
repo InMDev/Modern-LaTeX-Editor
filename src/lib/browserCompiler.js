@@ -1,3 +1,6 @@
+import { bibliographyBackend } from '../features/bibliography/library';
+import { projectBuild } from '../features/projects/projectBuild';
+
 const ENGINE_MODE = 'combined';
 const DRIVER = 'pdftex_bibtex8';
 const MAIN_TEX_PATH = 'main.tex';
@@ -165,13 +168,18 @@ export function createBrowserCompiler({
       const active = await initialize();
       try { onProgress?.({ phase: 'compiling' }); } catch { /* ignore */ }
 
-      const main = { path: MAIN_TEX_PATH, content: String(source ?? '') };
-      const files = [main];
-      if (main.content.includes('siunitx')) {
+      const { files, mainPath } = Array.isArray(source?.files) ? await projectBuild(source) :
+        { files: [{ path: MAIN_TEX_PATH, content: String(source ?? '') }], mainPath: MAIN_TEX_PATH };
+      if (files.some(file => typeof file.content === 'string' && file.content.includes('siunitx'))) {
         const bundle = await fetch(`${busytexBasePath}/siunitx-3.6.8.json`, { signal: AbortSignal.timeout(compileTimeoutMs) });
         if (!bundle.ok) throw new BrowserCompileError(`Could not load bundled siunitx (HTTP ${bundle.status}).`);
-        files.push(...await bundle.json());
+        const rootDirectory = mainPath.slice(0, mainPath.lastIndexOf('/') + 1);
+        for (const file of await bundle.json()) {
+          const path = rootDirectory + file.path;
+          if (!files.some(input => input.path === path)) files.push({ ...file, path });
+        }
       }
+      const bibtex = bibliographyBackend(files, mainPath);
       let timer = null;
       let detach = () => {};
       try {
@@ -186,9 +194,8 @@ export function createBrowserCompiler({
             () => fatal(`BrowserCompiler timed out after ${Math.round(compileTimeoutMs / 1000)}s; the worker was reset.`, 'compile-timeout'),
             compileTimeoutMs,
           );
-          // Single-file projects carry no .bib/.idx inputs, and Biber assets are not shipped, so auxiliary tools stay off.
           active
-            .compile(files, MAIN_TEX_PATH, false, false, false, null, 'silent', DRIVER)
+            .compile(files, mainPath, bibtex, false, false, null, 'silent', DRIVER)
             .then(resolve, (e) => {
               resetIfCurrent();
               reject(new BrowserCompileError(`BrowserCompiler error: ${e?.message || e}`, { log: printLog(), reason: 'worker' }));

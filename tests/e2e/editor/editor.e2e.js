@@ -126,7 +126,7 @@ test('editor views are centered in the header on desktop and mobile', async ({ p
   await expect(split).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('File menu has five actions and Settings remembers the autosave checkbox', async ({ page }, testInfo) => {
+test('File menu exposes document and project actions and Settings remembers the autosave checkbox', async ({ page }, testInfo) => {
   const openMenu = () => page.getByRole('button', { name: 'File menu' }).click();
   const menu = page.getByRole('menu');
   const settings = page.getByRole('dialog', { name: 'Settings' });
@@ -138,14 +138,11 @@ test('File menu has five actions and Settings remembers the autosave checkbox', 
 
   await openMenu();
   const items = menu.getByRole('menuitem');
-  await expect(items).toHaveCount(5);
-  await expect(items.nth(0)).toContainText('Open');
-  await expect(items.nth(1)).toContainText('Save');
-  await expect(items.nth(2)).toContainText('Export PDF');
-  await expect(items.nth(3)).toContainText('Export accessible HTML');
-  await expect(items.nth(4)).toContainText('Settings');
+  const labels = ['Open', 'Project mode', 'Project bibliography', 'Save', 'Export PDF', 'Export accessible HTML', 'Settings'];
+  await expect(items).toHaveCount(labels.length);
+  for (const [index, label] of labels.entries()) await expect(items.nth(index)).toContainText(label);
   await page.screenshot({ path: testInfo.outputPath('file-menu.png') });
-  await items.nth(4).click();
+  await menu.getByRole('menuitem', { name: /^Settings/ }).click();
 
   await expect(autosave).toBeChecked();
   await expect(settings.getByRole('button', { name: 'Show logs' })).toBeVisible();
