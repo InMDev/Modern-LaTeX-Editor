@@ -44,6 +44,10 @@ Autosave keeps the current source in this browser, separately for each site and 
 
 Browser storage can be cleared, denied, or evicted, so download important work as a backup. The last edit may not survive a sudden close before autosave completes. If two tabs edit the same local workspace, a stale tab warns instead of overwriting a newer draft; download its copy before reloading.
 
+## Visual footnotes
+
+Select a phrase or place the caret in the visual editor, then choose **Insert → Footnote**. The marker follows the selection. Click the numbered marker, or focus it and press Enter, to edit the note. Moving the paragraph carries the note with it. In ordinary article text, automatic markers follow their document order and a numeric optional argument keeps its explicit number. Notes with LaTeX formatting open as source, and PDF export uses the native LaTeX footnote.
+
 ## Export a PDF
 
 Open the File menu and choose Export PDF. By default, BusyTeX runs pdfLaTeX in a browser worker and does not send your LaTeX source to a compiler service. If you saved a different compiler choice, open Settings in the File menu and select In-Browser WASM.

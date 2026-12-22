@@ -79,6 +79,24 @@ const shortWords = (letter) => Array.from({ length: 160 }, (_, i) => `${letter}$
 const RIGHT_CONTROL = shortWords('K');
 const RIGHT_INDENT = shortWords('J');
 
+test('a visual footnote exports at the foot of the page below its reference', async ({ page }, testInfo) => {
+  test.setTimeout(150000);
+  await source(page).fill(doc('Reference'));
+  await selectOccurrence(page, 'Reference', 0);
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await button(page, 'Insert footnote').click();
+  const dialog = page.getByRole('dialog', { name: 'Insert footnote' });
+  await dialog.getByLabel('Footnote text').fill('Supplement');
+  await dialog.getByRole('button', { name: 'Insert footnote' }).click();
+  await expect(source(page)).toHaveValue(/Reference\\footnote\{Supplement\}/);
+  const lines = await exportPdfLines(page, testInfo, 'footnote');
+  const reference = lines.find((line) => line.text.includes('Reference'));
+  const footnote = lines.find((line) => line.text.includes('Supplement'));
+  expect(reference).toBeDefined();
+  expect(footnote).toBeDefined();
+  expect(reference.y - footnote.y).toBeGreaterThan(300);
+});
+
 test('code blocks export every offered language and match the visual tab width and line spacing', async ({ page }, testInfo) => {
   test.setTimeout(5 * 60 * 1000);
   const listing = (code) => `\\begin{lstlisting}\n${code}\n\\end{lstlisting}`;

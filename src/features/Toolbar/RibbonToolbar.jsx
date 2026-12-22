@@ -20,6 +20,7 @@ import {
   Code,
   SquareTerminal,
   FunctionSquare,
+  Superscript,
   Sigma,
   ZoomIn,
   ZoomOut,
@@ -630,6 +631,9 @@ export default function RibbonToolbar({
                 </Group>
               )}
 
+              <Group title="References">
+                <LabeledButton icon={Superscript} label="Footnote" title="Insert footnote" onClick={actions.insertFootnote} />
+              </Group>
               {hasInsertCode && (
                 <Group title="Code">
                   {ff.showInlineCode && (
