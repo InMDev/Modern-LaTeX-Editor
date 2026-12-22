@@ -25,11 +25,8 @@ it('updates the draft without a version per keystroke and preserves empty source
   expect(at(saved, { type: 'draft', doc: doc('') })).toBe(saved);
 });
 
-it('archives the draft on decline and does not write drafts with autosave off', () => {
+it('archives the draft and stops writing drafts when autosave is disabled', () => {
   const saved = at(emptyWorkspace(), { type: 'draft', doc: doc('first') });
-  const declined = at(saved, { type: 'decline' });
-  expect(declined.draft).toBeNull();
-  expect(declined.versions[0].doc).toEqual(doc('first'));
   const off = at(saved, { type: 'toggle', enabled: false });
   expect(off.draft).toBeNull();
   expect(off.versions[0].doc).toEqual(doc('first'));
@@ -42,16 +39,6 @@ it('rejects malformed or newer-schema records without treating them like an empt
     expect(() => readWorkspace(invalid)).toThrow();
   }
   expect(readWorkspace(undefined)).toEqual(emptyWorkspace());
-});
-
-it('archives edits made during recovery before restoring the saved draft', () => {
-  const saved = at(emptyWorkspace(), { type: 'draft', doc: doc('old draft') });
-  const decided = at(saved, { type: 'recover', currentChanged: true, doc: doc('new edits') });
-  expect(decided.draft.doc.source).toBe('old draft');
-  expect(decided.versions[0].doc.source).toBe('new edits');
-  const kept = at(saved, { type: 'decline', currentChanged: true, doc: doc('new edits') });
-  expect(kept.draft.doc.source).toBe('new edits');
-  expect(kept.versions[0].doc.source).toBe('old draft');
 });
 
 it('refreshes a stale draft when restoring a version equal to the current editor', () => {

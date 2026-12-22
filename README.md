@@ -30,7 +30,7 @@ npm run preview
 
 Click the document name to rename it. Enter confirms the name and Escape cancels. Renaming an opened file changes the name for downloads; it does not rename the original file on your computer. Once renamed, Save downloads a `.tex` copy instead of overwriting the original. PDF downloads use the same name.
 
-Autosave keeps the current source in this browser, separately for each site and app path. It does not synchronize devices or write to your disk file. When you reopen Texure, choose whether to restore the saved draft. Choosing to keep the current document moves the draft into local version history. Open the clock icon in the top-right corner to compare saved source with the current document and restore a version. History includes the latest autosave and, while editing, periodic checkpoints roughly 30 seconds apart. Up to 20 previous versions are retained, including up to 10 automatic checkpoints; manual versions are kept ahead of automatic checkpoints. Restore first saves the document being replaced. Uncheck **Autosave** in **File → Settings** to stop background drafts. Manual versions remain available.
+Autosave keeps the current source in this browser, separately for each site and app path. It does not synchronize devices or write to your disk file. When you reopen Texure, your latest autosaved document opens automatically with its name and LaTeX source. If there is no saved draft, Texure opens the starter document. Open the clock icon in the top-right corner to compare saved source with the current document and restore a version. History includes the latest autosave and, while editing, periodic checkpoints roughly 30 seconds apart. Up to 20 previous versions are retained, including up to 10 automatic checkpoints; manual versions are kept ahead of automatic checkpoints. Restore first saves the document being replaced. Uncheck **Autosave** in **File → Settings** to stop background drafts. Manual versions remain available.
 
 Browser storage can be cleared, denied, or evicted, so download important work as a backup. The last edit may not survive a sudden close before autosave completes. If two tabs edit the same local workspace, a stale tab warns instead of overwriting a newer draft; download its copy before reloading.
 
@@ -77,7 +77,7 @@ The property tests use a fixed fast-check seed for package inference and preambl
 
 ## Deploy to GitHub Pages
 
-Every branch push runs workflow lint, the Vitest suite, all editor browser tests, and the build, artifact checks, and browser tests for Pages. Pull requests to `main` also test the proposed merge. These jobs run in parallel. Playwright divides the editor suite between two runners and lets both finish if one fails.
+Every branch push runs workflow lint, the Vitest suite, all editor browser tests, and the build, artifact checks, and browser tests for Pages. Pull requests to `main` also test the proposed merge. These jobs run in parallel. Four runners split the editor suite, each using two Playwright workers. If one runner fails, the other three finish their tests.
 
 Each editor shard has 40 minutes for Playwright inside a 60-minute job. The Pages browser suite has 30 minutes inside a 45-minute build-and-test job. The separate deployment job publishes the tested artifact only after all checks pass and the commit is still at the tip of `main`. GitHub's 10-minute Pages deployment limit starts at publication. [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
 
@@ -88,7 +88,7 @@ Finish setup in the repository settings.
 
 A failed test leaves the last deployed site live and preserves the commit for debugging. Once the reporting workflow is on the default branch, a failed or timed-out branch push opens one repository issue per Actions run with the commit, failed steps, and a link to the logs. A failed retry keeps the original issue.
 
-Failed browser jobs upload available screenshots and traces for seven days. To reproduce an editor shard locally, run `npm run test:e2e -- --shard=1/2` or use `2/2` for the second shard. For a transient failure, use **Actions → the failed run → Re-run failed jobs**. If the one-day site artifact has expired, choose **Re-run all jobs** to rebuild it.
+Failed browser jobs upload available screenshots and traces for seven days. To reproduce an editor shard locally, run `npm run test:e2e -- --shard=1/4 --workers=2`, replacing the first number with the shard number from the failed job. For a transient failure, use **Actions → the failed run → Re-run failed jobs**. If the one-day site artifact has expired, choose **Re-run all jobs** to rebuild it.
 
 The build checks the release archive's SHA-256 and copies the compiler files into `dist/`. Git does not track the generated compiler files. Pages serves them as static files, so visitors do not need a local TeX installation or an `/api/` proxy.
 
@@ -108,8 +108,6 @@ BASE_PATH=/your-repo-name/ npm run preview:pages
 - `tests/e2e/editor/` tests the local app. `tests/e2e/pages/` tests PDF export, LaTeX errors, and recovery in the built site. The other test directories contain Vitest tests and fixtures.
 
 Keep editor selection and source synchronization together until their inputs and callbacks are clear. When changing compiler code, preserve saved preferences, worker job order, and URLs under the Pages base path. Run both browser suites after changing PDF export.
-
-BusyTeX does not use the `texlive-1.2.0.tgz` archive at the root.
 
 ## Contribute
 

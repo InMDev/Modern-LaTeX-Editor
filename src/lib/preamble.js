@@ -32,8 +32,3 @@ export const ensureUsePackagesInPreamble = (preambleWithBeginDoc, packageNames) 
   }
   return preamble.slice(0, insertPoint) + insertBlock + preamble.slice(insertPoint);
 };
-
-export const ensureJustifyWrapperInPreamble = (preambleWithBeginDoc) => {
-  // Deprecated: the editor now emits `\\begin{justify}...\\end{justify}` (ragged2e) instead of a custom `\\justify{...}` wrapper.
-  return String(preambleWithBeginDoc || '');
-};

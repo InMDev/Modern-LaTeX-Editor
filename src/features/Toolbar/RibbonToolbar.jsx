@@ -86,19 +86,6 @@ function Group({ title, children }) {
   );
 }
 
-function useOutsidePointerDown(ref, onOutside) {
-  useEffect(() => {
-    const onPointerDown = (e) => {
-      const el = ref.current;
-      if (!el) return;
-      if (el.contains(e.target)) return;
-      onOutside?.();
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, [ref, onOutside]);
-}
-
 function Menu({ label, items, onChoose, ariaLabel }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);

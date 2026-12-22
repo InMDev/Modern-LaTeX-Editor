@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   inferRequiredPackages,
   ensureUsePackagesInPreamble,
-  ensureJustifyWrapperInPreamble,
 } from '../../src/lib/preamble';
 
 describe('preamble helpers', () => {
@@ -62,17 +61,5 @@ X`;
     const preamble = '\\documentclass{article}\n';
     const out = ensureUsePackagesInPreamble(preamble, ['listings']);
     expect(out).toContain('\\usepackage{listings}\n');
-  });
-
-  it('ensureJustifyWrapperInPreamble is a no-op (deprecated)', () => {
-    const preamble = String.raw`\\documentclass{article}
-\\begin{document}
-X`;
-    expect(ensureJustifyWrapperInPreamble(preamble)).toBe(preamble);
-  });
-
-  it('ensureJustifyWrapperInPreamble returns empty string for empty/null input', () => {
-    expect(ensureJustifyWrapperInPreamble('')).toBe('');
-    expect(ensureJustifyWrapperInPreamble(null)).toBe('');
   });
 });

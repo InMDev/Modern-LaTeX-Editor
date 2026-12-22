@@ -43,8 +43,3 @@ export const normalizeLatexForPdf = (input) => {
 
   return out;
 };
-
-export function pdfFilename(source) {
-  const titleMatch = String(source || '').match(/\\title\{([^}]*)\}/);
-  return ((titleMatch?.[1] || 'document').trim().replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 60) || 'document') + '.pdf';
-}

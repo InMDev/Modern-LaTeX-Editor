@@ -91,12 +91,12 @@ it('retains recently repeated checkpoints even when an older duplicate existed',
   expect(readWorkspace(JSON.parse(JSON.stringify(state)))).toEqual(state);
 });
 
-it('preserves the draft when recovery is declined even if it already appears in full history', () => {
+it('preserves the draft when autosave is disabled even if it already appears in full history', () => {
   let state = save(emptyWorkspace(), 'B', 100);
   state = save(state, 'another', 1000);
   for (let i = 0; i < 19; i++) state = snapshot(state, `manual ${i}`, 2000 + i);
   state = save(state, 'B', 10000);
-  const next = reviseWorkspace(state, { type: 'decline', currentChanged: false, doc: doc('current') }, 11000);
+  const next = reviseWorkspace(state, { type: 'toggle', enabled: false }, 11000);
   expect(next.draft).toBeNull();
   expect(next.versions.some((entry) => entry.doc.source === 'B')).toBe(true);
 });

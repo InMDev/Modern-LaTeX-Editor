@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeLatexForPdf, pdfFilename } from '../../../src/features/compiler/pdfDocument';
+import { normalizeLatexForPdf } from '../../../src/features/compiler/pdfDocument';
 
 describe('PDF source preparation', () => {
   it('leaves normal source unchanged and accepts empty input', () => {
@@ -38,22 +38,5 @@ describe('PDF source preparation', () => {
 
   it('converts inline minted with safe LaTeX escaping', () => {
     expect(normalizeLatexForPdf(String.raw`\mintinline{python}|a_b|`)).toBe(String.raw`\texttt{a\_b}`);
-  });
-});
-
-describe('PDF filenames', () => {
-  it.each([
-    [undefined, 'document.pdf'],
-    ['no title', 'document.pdf'],
-    [String.raw`\title{A useful draft}`, 'A_useful_draft.pdf'],
-    [String.raw`\title{}`, 'document.pdf'],
-    [String.raw`\title{   }`, 'document.pdf'],
-    [String.raw`\title{../bad:name}`, '_bad_name.pdf'],
-  ])('uses a safe filename for %s', (source, expected) => {
-    expect(pdfFilename(source)).toBe(expected);
-  });
-
-  it('limits the title portion to 60 characters', () => {
-    expect(pdfFilename(`\\title{${'a'.repeat(100)}}`)).toBe(`${'a'.repeat(60)}.pdf`);
   });
 });

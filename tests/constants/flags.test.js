@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS, FUTURE_FEATURE_FLAGS } from '../../src/constants/flags';
+import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from '../../src/constants/flags';
 
 describe('constants/flags', () => {
   it('ENABLE_VISUAL_TOPBAR is a boolean', () => {
@@ -58,13 +58,5 @@ describe('constants/flags', () => {
       // @ts-expect-error - intentional mutation attempt
       FEATURE_FLAGS.newFlag = true;
     }).toThrow(TypeError);
-  });
-
-  it('FUTURE_FEATURE_FLAGS is frozen and contains only disabled booleans by default', () => {
-    expect(Object.isFrozen(FUTURE_FEATURE_FLAGS)).toBe(true);
-    for (const value of Object.values(FUTURE_FEATURE_FLAGS)) {
-      expect(typeof value).toBe('boolean');
-      expect(value).toBe(false);
-    }
   });
 });

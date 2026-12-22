@@ -15,7 +15,6 @@ import { exec } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { fileURLToPath } from 'url';
 
 const PORT = process.argv[2] ? parseInt(process.argv[2], 10) : (process.env.PORT ? parseInt(process.env.PORT, 10) : 5001);
 
@@ -141,11 +140,7 @@ const server = http.createServer((req, res) => {
 // Helper to remove directory recursively
 function cleanup(dirPath) {
   try {
-    if (fs.rmSync) {
-      fs.rmSync(dirPath, { recursive: true, force: true });
-    } else {
-      fs.rmdirSync(dirPath, { recursive: true });
-    }
+    fs.rmSync(dirPath, { recursive: true, force: true });
   } catch (err) {
     console.error(`Failed to clean up directory ${dirPath}:`, err);
   }

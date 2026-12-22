@@ -524,10 +524,6 @@ describe('nested lists', () => {
 });
 
 describe('nested checklists', () => {
-  const checks = (root) => Array.from(root.querySelectorAll('li')).map((li) => [
-    li.firstChild.nodeType === 1 && li.firstChild.matches('input[type="checkbox"]'),
-    li.textContent.split(/\s{2,}|\n/)[0].replace(/\s+/g, ' ').trim(),
-  ]);
   const stable = (tex) => {
     const once = roundtrip(tex);
     expect(roundtrip(once)).toBe(once);

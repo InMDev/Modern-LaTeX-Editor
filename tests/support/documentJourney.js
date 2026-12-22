@@ -30,6 +30,20 @@ export async function blockExternalRequests(page, context, baseURL, basePath = '
   return blocked;
 }
 
+export function readStoredWorkspace(page, baseURL) {
+  return page.evaluate((key) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('texure-documents', 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('workspaces', 'readonly');
+      const get = tx.objectStore('workspaces').get(key);
+      tx.oncomplete = () => { db.close(); resolve(get.result); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  }), new URL(baseURL).pathname);
+}
+
 export async function runDocumentJourney(page, baseURL) {
   const source = page.getByRole('textbox', { name: 'LaTeX source' });
   const rename = page.getByRole('button', { name: 'Rename document' });
@@ -58,15 +72,15 @@ export async function runDocumentJourney(page, baseURL) {
   expect(await readFile(await saved.path(), 'utf8')).toBe(draftSource);
 
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
+  const beforeReload = await readStoredWorkspace(page, baseURL);
 
   await page.reload();
-  const recover = page.getByRole('dialog', { name: 'Recover document' });
-  await expect(recover).toBeVisible();
-  await expect(recover.getByRole('button', { name: 'Keep current document' })).toBeVisible();
-  await recover.getByRole('button', { name: 'Restore draft' }).click();
-  await expect(recover).toHaveCount(0);
   await expect(source).toHaveValue(draftSource);
   await expect(rename).toContainText('Journey Notes');
+  await expect(page.locator('.latex-render-visual-editor')).toContainText('Draft one marker.');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Autosaved on this browser')).toBeVisible();
+  expect(await readStoredWorkspace(page, baseURL)).toEqual(beforeReload);
 
   await page.getByRole('button', { name: 'Version history', exact: true }).click();
   const history = page.getByRole('dialog', { name: 'Version history' });

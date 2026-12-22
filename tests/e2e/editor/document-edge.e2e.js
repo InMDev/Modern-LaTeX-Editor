@@ -45,17 +45,20 @@ test('opening a file with autosave off preserves the replaced document in histor
   await expect(source(page)).toHaveValue(changed);
 });
 
-test('declining recovery archives the draft and escape does not dismiss it', async ({ page, baseURL }) => {
+test('reopening with autosave off uses the starter document and retains the saved version', async ({ page, baseURL }) => {
   await page.goto(baseURL);
+  const starter = await source(page).inputValue();
   await source(page).fill(original);
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
+  await menu(page, 'Settings');
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await settings.getByRole('checkbox', { name: 'Autosave' }).uncheck();
+  await settings.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByText('Autosave off')).toBeVisible();
   await page.reload();
-  const recovery = page.getByRole('dialog', { name: 'Recover document' });
-  await expect(recovery).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(recovery).toBeVisible();
-  await recovery.getByRole('button', { name: 'Keep current document' }).click();
-  await expect(recovery).toHaveCount(0);
+  await expect(source(page)).toHaveValue(starter);
+  await expect(page.getByText('Autosave off')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Version history', exact: true }).click();
   const history = page.getByRole('dialog', { name: 'Version history' });
   await history.getByText('Preview source').first().click();
@@ -79,7 +82,6 @@ test('a stale tab cannot overwrite a newer saved draft and can download its own 
   expect(await readFile(await (await download).path(), 'utf8')).toBe(changed);
   await other.close();
   await page.reload();
-  await page.getByRole('dialog', { name: 'Recover document' }).getByRole('button', { name: 'Restore draft' }).click();
   await expect(source(page)).toHaveValue(original);
 });
 
@@ -125,27 +127,23 @@ test('opening a slow native file serializes replacement and detaches the old han
 });
 
 
-test('recovery conflict offers a safe way back to the editor without overwriting the newer draft', async ({ page, context, baseURL }) => {
+test('reopened tabs share the saved draft and protect newer edits from a stale tab', async ({ page, context, baseURL }) => {
   await page.goto(baseURL);
   await source(page).fill(original);
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
   await page.reload();
-  const oldPrompt = page.getByRole('dialog', { name: 'Recover document' });
-  await expect(oldPrompt).toBeVisible();
+  await expect(source(page)).toHaveValue(original);
   const other = await context.newPage();
   await other.goto(baseURL);
-  await other.getByRole('dialog', { name: 'Recover document' }).getByRole('button', { name: 'Restore draft' }).click();
+  await expect(source(other)).toHaveValue(original);
   await source(other).fill(changed);
   await expect(other.getByText('Autosaved on this browser')).toBeVisible();
-  await oldPrompt.getByRole('button', { name: 'Keep current document' }).click();
-  await expect(oldPrompt.getByRole('alert')).toContainText('Another tab saved a newer draft');
-  await expect(oldPrompt.getByRole('button', { name: 'Restore draft' })).toBeDisabled();
+  const local = original.replace('Original saved source', 'Edit in the first tab');
+  await source(page).fill(local);
+  await expect(page.getByRole('alert')).toContainText('Another tab saved a newer draft');
   const download = page.waitForEvent('download');
-  await oldPrompt.getByRole('button', { name: 'Download draft' }).click();
-  expect(await readFile(await (await download).path(), 'utf8')).toBe(original);
-  await oldPrompt.getByRole('button', { name: 'Keep current document' }).click();
-  await expect(oldPrompt).toHaveCount(0);
-  await other.reload();
-  await other.getByRole('dialog', { name: 'Recover document' }).getByRole('button', { name: 'Restore draft' }).click();
-  await expect(source(other)).toHaveValue(changed);
+  await menu(page, 'Save');
+  expect(await readFile(await (await download).path(), 'utf8')).toBe(local);
+  await page.reload();
+  await expect(source(page)).toHaveValue(changed);
 });

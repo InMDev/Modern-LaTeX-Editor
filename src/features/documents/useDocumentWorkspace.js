@@ -1,40 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { loadWorkspace, saveWorkspace, WorkspaceConflict } from './workspaceStore';
+import { saveWorkspace, WorkspaceConflict } from './workspaceStore';
 import { DRAFT_VERSION } from './workspace';
 
 const AUTOSAVE_INTERVAL = 750;
 const same = (a, b) => a?.name === b?.name && a?.source === b?.source;
 
-export function useDocumentWorkspace(doc) {
-  const [workspace, setWorkspace] = useState(null);
-  const [recovering, setRecovering] = useState(false);
-  const [problem, setProblem] = useState('');
+export function useDocumentWorkspace(doc, initialWorkspace) {
+  const [workspace, setWorkspace] = useState(initialWorkspace);
+  const [problem, setProblem] = useState(initialWorkspace ? '' : 'Browser storage is unavailable. Download a copy to keep your work.');
   const [pending, setPending] = useState(false);
-  const current = useRef(null);
+  const current = useRef(initialWorkspace);
   const latest = useRef(doc);
   const settled = useRef(doc);
-  const initial = useRef(doc);
+  const starterDocument = useRef(initialWorkspace?.draft ? null : doc);
   const exported = useRef(null);
   const queue = useRef(Promise.resolve());
-  const paused = useRef(true);
-  const failed = useRef(false);
+  const failed = useRef(!initialWorkspace);
   const autoQueued = useRef(false);
   const pendingCount = useRef(0);
   latest.current = doc;
-
-  useEffect(() => {
-    let active = true;
-    loadWorkspace().then((loaded) => {
-      if (!active) return;
-      current.current = loaded;
-      paused.current = Boolean(loaded.draft);
-      setRecovering(paused.current);
-      setWorkspace(loaded);
-    }).catch(() => {
-      if (active) { failed.current = true; paused.current = false; setProblem('Browser storage is unavailable. Download a copy to keep your work.'); }
-    });
-    return () => { active = false; };
-  }, []);
 
   const transact = useCallback((action, apply) => {
     pendingCount.current += 1;
@@ -72,13 +56,13 @@ export function useDocumentWorkspace(doc) {
   }, []);
 
   const flush = useCallback(() => {
-    if (paused.current || !current.current?.enabled || failed.current || autoQueued.current || same(latest.current, settled.current)) return;
+    if (!current.current?.enabled || failed.current || autoQueued.current || same(latest.current, settled.current)) return;
     autoQueued.current = true;
-    void transact(() => paused.current || !current.current.enabled || same(latest.current, settled.current) ? null :
+    void transact(() => !current.current.enabled || same(latest.current, settled.current) ? null :
       { type: 'draft', doc: latest.current }).finally(() => { autoQueued.current = false; });
   }, [transact]);
 
-  const dirty = Boolean(workspace?.enabled && !recovering && !same(doc, settled.current));
+  const dirty = Boolean(workspace?.enabled && !same(doc, settled.current));
   useEffect(() => {
     if (!dirty || problem) return;
     const timer = setInterval(flush, AUTOSAVE_INTERVAL);
@@ -105,28 +89,9 @@ export function useDocumentWorkspace(doc) {
     };
   }, [flush]);
 
-  const currentChanged = () => !same(latest.current, initial.current);
-  const finishRecovery = (value, apply) => {
-    settled.current = value;
-    apply?.(value);
-    paused.current = false;
-    setRecovering(false);
-  };
-
   return {
-    workspace, recovering, problem, ready: Boolean(workspace || problem), dirty, pending,
+    workspace, problem, dirty, pending,
     clearProblem: () => { if (!failed.current) setProblem(''); },
-    recover: (apply) => transact(() => ({ type: 'recover', currentChanged: currentChanged(), doc: latest.current }),
-      (next) => finishRecovery(next.draft.doc, apply)),
-    decline: () => {
-      if (failed.current) {
-        paused.current = false;
-        setRecovering(false);
-        return Promise.resolve(false);
-      }
-      return transact(() => ({ type: 'decline', currentChanged: currentChanged(), doc: latest.current }),
-        () => finishRecovery(latest.current));
-    },
     toggle: () => transact(() => ({ type: 'toggle', enabled: !current.current.enabled, doc: latest.current })),
     snapshot: () => transact(() => ({ type: 'snapshot', doc: latest.current })),
     restore: (version, apply) => transact(() => ({ type: 'restore', id: version.id, doc: latest.current,
@@ -135,7 +100,7 @@ export function useDocumentWorkspace(doc) {
       apply(version.doc);
     }),
     switchDocument: (nextDoc, apply) => transact(() => ({ type: 'switch', doc: nextDoc,
-      previous: same(latest.current, initial.current) ? null : latest.current }), () => {
+      previous: same(latest.current, starterDocument.current) ? null : latest.current }), () => {
       latest.current = nextDoc;
       apply();
     }),

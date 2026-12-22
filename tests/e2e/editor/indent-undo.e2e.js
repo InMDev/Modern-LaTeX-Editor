@@ -547,10 +547,9 @@ for (const cached of [true, false]) {
     const id = await editor(page).locator('img').getAttribute('data-texure-image-id');
     const body = doc(`Alpha para\n\n\\includegraphics[width=0.5\\linewidth,angle=30]{texure-image:${id}}\n\nBeta para`);
     if (!cached) {
+      await source(page).fill(doc('Alpha para\n\nBeta para'));
+      await expect(page.getByText('Autosaved on this browser')).toBeVisible();
       await page.goto(baseURL);
-      const recover = page.getByRole('dialog');
-      await expect(source(page)).toBeVisible();
-      if (await recover.count()) await page.keyboard.press('Escape');
     }
     await source(page).fill(body);
     await expectImage(page, '50%', 'rotate(30deg)', true);
@@ -582,9 +581,10 @@ test('images: a slowly resolved local image does not clear Redo', async ({ page,
   }, bytes);
   await expect(editor(page).locator('img[data-texure-image-id]')).toHaveCount(1);
   const id = await editor(page).locator('img').getAttribute('data-texure-image-id');
+  await source(page).fill(doc('Alpha para\n\nBeta para'));
+  await expect(page.getByText('Autosaved on this browser')).toBeVisible();
   await page.goto(baseURL);
   await expect(source(page)).toBeVisible();
-  if (await page.getByRole('dialog').count()) await page.keyboard.press('Escape');
   await page.evaluate(() => {
     window.__texureIdbGate = new Promise((resolve) => { window.__texureIdbRelease = resolve; });
   });

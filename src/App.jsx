@@ -5,7 +5,7 @@ import { formatInlineSelection } from './lib/formatInlineSelection';
 import { formatListSelection, rangeSelectsBlockContent } from './lib/formatList';
 import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
 import {
-  Code, Download, Type, NotebookPen, Image as ImageIcon, Minus, SquareTerminal, X, FileUp, Save, ImagePlus, RotateCw, Settings, History
+  Code, Download, NotebookPen, Image as ImageIcon, Minus, X, FileUp, Save, ImagePlus, RotateCw, Settings, History
 } from 'lucide-react';
 import RibbonToolbar from './features/Toolbar/RibbonToolbar';
 import DropdownMenu from './features/Toolbar/DropdownMenu';
@@ -32,7 +32,8 @@ import { normalizeLatexForPdf } from './features/compiler/pdfDocument';
 
 import { DEFAULT_NAME, documentName, downloadName } from './features/documents/workspace';
 import { useDocumentWorkspace } from './features/documents/useDocumentWorkspace';
-import { DocumentTitle, RecoveryDialog, HistoryDialog } from './features/documents/DocumentControls';
+import { loadWorkspace } from './features/documents/workspaceStore';
+import { DocumentTitle, HistoryDialog } from './features/documents/DocumentControls';
 
 // --- ENV FLAGS ---
 // Enable when the env var is the string 'true'.
@@ -53,7 +54,24 @@ const ENABLE_PDF_VIEW = false;
 const SHOW_STATUS_BUTTON = false;
 
 export default function LiveLatexEditor() {
-  const [latexCode, setLatexCode] = useState(DEFAULT_LATEX);
+  const [initialWorkspace, setInitialWorkspace] = useState(undefined);
+  useEffect(() => {
+    let mounted = true;
+    loadWorkspace().catch(() => null).then((workspace) => {
+      if (mounted) setInitialWorkspace(workspace);
+    });
+    return () => { mounted = false; };
+  }, []);
+
+  if (initialWorkspace === undefined) {
+    return <p role="status" className="p-4 text-sm text-slate-600">Opening document…</p>;
+  }
+  return <Editor initialWorkspace={initialWorkspace} />;
+}
+
+function Editor({ initialWorkspace }) {
+  const draft = initialWorkspace?.draft?.doc;
+  const [latexCode, setLatexCode] = useState(draft?.source ?? DEFAULT_LATEX);
   const [htmlContent, setHtmlContent] = useState("");
   const [activeTab, setActiveTab] = useState('both'); 
   const [splitPreviewMode, setSplitPreviewMode] = useState('visual'); // visual | pdf
@@ -79,7 +97,7 @@ export default function LiveLatexEditor() {
   const runVisualHistoryRef = useRef(() => false);
   // The value React last wrote into the source textarea. Native undo steps
   // recorded before that write no longer match the text, so they must not run.
-  const sourceFenceRef = useRef({ value: DEFAULT_LATEX, userValue: DEFAULT_LATEX, redoable: 0 });
+  const sourceFenceRef = useRef({ value: latexCode, userValue: latexCode, redoable: 0 });
   const [isInlineCodeActive, setIsInlineCodeActive] = useState(false);
   const [selectionFont, setSelectionFont] = useState(null);
   const [isMathActive, setIsMathActive] = useState(false);
@@ -93,20 +111,16 @@ export default function LiveLatexEditor() {
   const [compileSummary, setCompileSummary] = useState('');
   const [activeFileHandle, setActiveFileHandle] = useState(null);
   const [activeFilePath, setActiveFilePath] = useState('');
-  const [docName, setDocName] = useState(DEFAULT_NAME);
+  const [docName, setDocName] = useState(draft?.name ?? DEFAULT_NAME);
   const [renaming, setRenaming] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [documentBusy, setDocumentBusy] = useState(false);
   const documentAction = useRef(false);
-  const documents = useDocumentWorkspace({ name: docName, source: latexCode });
+  const documents = useDocumentWorkspace({ name: docName, source: latexCode }, initialWorkspace);
   const [saving, setSaving] = useState(false);
   const [imageImportOpen, setImageImportOpen] = useState(false);
   const [imageImportUrl, setImageImportUrl] = useState('');
   const [imageImportBusy, setImageImportBusy] = useState(false);
-  const [codeInsertOpen, setCodeInsertOpen] = useState(false);
-  const [codeInsertMode, setCodeInsertMode] = useState('inline'); // inline | block
-  const [codeInsertLang, setCodeInsertLang] = useState('text');
-  const [codeInsertText, setCodeInsertText] = useState('');
   const [spacingInsertOpen, setSpacingInsertOpen] = useState(false);
   const [spacingInsertMode, setSpacingInsertMode] = useState('hspace'); // hspace | vspace
   const [spacingInsertLen, setSpacingInsertLen] = useState('1em');
@@ -2061,7 +2075,6 @@ export default function LiveLatexEditor() {
     
         input.onclick = (e) => e.stopPropagation();
       // Live preview controls
-      let preview = null;
       let destroyPreview = null;
       let updatePreview = null;
       const createPreview = () => {
@@ -2110,11 +2123,8 @@ export default function LiveLatexEditor() {
           window.removeEventListener('scroll', onScroll, true);
           window.removeEventListener('resize', onResize);
           if (div && div.parentNode) div.parentNode.removeChild(div);
-          preview = null;
           updatePreview = null;
         };
-
-        preview = div;
       };
 
       input.oninput = () => {
@@ -2350,39 +2360,8 @@ export default function LiveLatexEditor() {
     }
 
     // Inline code (Cmd/Ctrl+E): behaves like a mark (no empty placeholder).
-    if (mode === 'inline') {
-      restoreEditorSelection();
-      toggleInlineCodeMark();
-      return;
-    }
-
-    setCodeInsertMode(mode);
-    setCodeInsertText(selected);
-    setCodeInsertLang('text');
-    setCodeInsertOpen(true);
-  };
-
-  const confirmCodeInsert = () => {
     restoreEditorSelection();
-    const lang = (codeInsertLang || 'text').trim();
-    const code = String(codeInsertText || '');
-    const safeLang = escapeHtml(lang);
-    const safeCode = escapeHtml(code);
-
-    if (codeInsertMode === 'inline') {
-      if (!code) return setCodeInsertOpen(false);
-      execCmd(
-        'insertHTML',
-        `<code class="texure-inline-code" data-texure-code-lang="${safeLang}">${safeCode}</code>`
-      );
-      setCodeInsertOpen(false);
-      return;
-    }
-
-    // block
-    const block = `<pre class="bg-slate-100 p-3 rounded font-mono text-sm my-4 border border-slate-200 overflow-x-auto"><code data-texure-code-lang="${safeLang}">${safeCode}</code></pre><p><br></p>`;
-    execCmd('insertHTML', block);
-    setCodeInsertOpen(false);
+    toggleInlineCodeMark();
   };
 
   const openSpacingInsert = (mode) => {
@@ -2878,22 +2857,8 @@ export default function LiveLatexEditor() {
     }
   };
 
-  // Feature flag visibility for toolbar groups/buttons
-  const ff = FEATURE_FLAGS || {};
-  const showUndoRedo = (ff.showUndo || ff.showRedo) && ENABLE_VISUAL_TOPBAR;
-  const showHeadings = (ff.showHeading1 || ff.showHeading2 || ff.showHeading3 || ff.showHeading4 || ff.showTitle) && ENABLE_VISUAL_TOPBAR;
-  const showTextStyles = (ff.showBold || ff.showItalic || ff.showUnderline) && ENABLE_VISUAL_TOPBAR;
-  const showAlignment = (ff.showAlignLeft || ff.showAlignCenter || ff.showAlignRight || ff.showAlignJustify) && ENABLE_VISUAL_TOPBAR;
-  const showCodeMath = (ff.showInlineCode || ff.showCodeBlock || ff.showInlineMath || ff.showDisplayMath) && ENABLE_VISUAL_TOPBAR;
-  const showLists = (ff.showUnorderedList || ff.showOrderedList) && ENABLE_VISUAL_TOPBAR;
-  const showIndentation = (ff.showIndent || ff.showOutdent) && ENABLE_VISUAL_TOPBAR;
-  const showLinksMedia = (ff.showLink || ff.showImage) && ENABLE_VISUAL_TOPBAR;
-
   return (
     <React.Fragment>
-    {documents.recovering && <RecoveryDialog draft={documents.workspace.draft} busy={documentBusy || documents.pending} problem={documents.problem}
-      onRestore={() => runDocumentAction(() => documents.recover(applyDocument))} onDecline={() => runDocumentAction(documents.decline)}
-      onDownload={() => downloadDocument(documents.workspace.draft.doc)} />}
     {historyOpen && <HistoryDialog draft={documents.workspace?.draft} versions={documents.workspace?.versions || []} current={{ name: docName, source: latexCode }} busy={documentBusy || documents.pending} problem={documents.problem}
       onClose={() => { setHistoryOpen(false); documents.clearProblem(); }} onSave={() => runDocumentAction(documents.snapshot)}
       onRestore={(version) => runDocumentAction(async () => {
@@ -2916,8 +2881,7 @@ export default function LiveLatexEditor() {
               {saving && <span className="text-[11px] text-slate-500">Saving…</span>}
             </div>
             <p role={documents.problem ? 'alert' : 'status'} className={`mt-0.5 max-w-72 text-[11px] ${documents.problem ? 'text-red-700' : 'text-slate-500'}`}>
-              {documents.problem || (!documents.ready ? 'Opening browser storage…' : documents.recovering ? 'Recovery available' :
-                !documents.workspace?.enabled ? 'Autosave off' : documents.dirty ? 'Unsaved changes' : documents.workspace?.draft && !documents.pending ? 'Autosaved on this browser' : 'Autosave on this browser')}
+              {documents.problem || (!documents.workspace?.enabled ? 'Autosave off' : documents.dirty ? 'Unsaved changes' : documents.workspace?.draft && !documents.pending ? 'Autosaved on this browser' : 'Autosave on this browser')}
             </p>
             {exporting && (
               <div role="status" className="text-xs text-slate-500">
@@ -2935,7 +2899,7 @@ export default function LiveLatexEditor() {
                     label: 'Open…',
                     subtle: 'Open a .tex/.txt file',
                     icon: FileUp,
-                    disabled: !documents.ready || documents.recovering || documentBusy,
+                    disabled: documentBusy,
                     onSelect: openFile,
                   },
                   {
@@ -3039,7 +3003,7 @@ export default function LiveLatexEditor() {
           </button>
         )}
         <button type="button" aria-label="Version history" title="Version history"
-          disabled={!documents.workspace || documents.recovering || documentBusy}
+          disabled={!documents.workspace || documentBusy}
           onClick={() => setHistoryOpen(true)}
           className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50">
           <History size={19} aria-hidden="true" />
@@ -3108,7 +3072,7 @@ export default function LiveLatexEditor() {
             
             {/* Context Aware Toolbar */}
 	            <RibbonToolbar
-              ff={ff}
+              ff={FEATURE_FLAGS}
               enableVisualTopbar={ENABLE_VISUAL_TOPBAR}
               isMathActive={isMathActive}
               isInlineCodeActive={isInlineCodeActive}
@@ -3376,92 +3340,6 @@ export default function LiveLatexEditor() {
         </div>
       </div>
     )}
-    {codeInsertOpen && (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-        <div className="w-[92vw] max-w-xl bg-white rounded-lg shadow-xl border border-slate-200 flex flex-col">
-          <div className="flex items-center justify-between px-4 py-2 border-b border-slate-200">
-            <div className="text-sm font-semibold text-slate-700 flex items-center gap-2">
-              <SquareTerminal size={16} /> {codeInsertMode === 'inline' ? 'Insert Inline Code' : 'Insert Code Block'}
-            </div>
-            <button
-              className="p-1 rounded hover:bg-slate-100"
-              onClick={() => setCodeInsertOpen(false)}
-              title="Close"
-            >
-              <X size={16} />
-            </button>
-          </div>
-
-          <div className="p-4 flex flex-col gap-3">
-            <label className="text-xs font-medium text-slate-600">Language</label>
-            <select
-              className="px-3 py-2 text-sm rounded border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-200"
-              value={codeInsertLang}
-              onChange={(e) => setCodeInsertLang(e.target.value)}
-            >
-              {[
-                'text',
-                'javascript',
-                'typescript',
-                'python',
-                'java',
-                'c',
-                'cpp',
-                'csharp',
-                'go',
-                'rust',
-                'bash',
-                'json',
-                'yaml',
-                'html',
-                'css',
-                'latex',
-              ].map((l) => (
-                <option key={l} value={l}>{l}</option>
-              ))}
-            </select>
-
-            {codeInsertMode === 'inline' ? (
-              <>
-                <label className="text-xs font-medium text-slate-600">Code</label>
-                <input
-                  value={codeInsertText}
-                  onChange={(e) => setCodeInsertText(e.target.value)}
-                  placeholder="e.g. const x = 1"
-                  className="px-3 py-2 text-sm rounded border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200 font-mono"
-                />
-              </>
-            ) : (
-              <>
-                <label className="text-xs font-medium text-slate-600">Code</label>
-                <textarea
-                  value={codeInsertText}
-                  onChange={(e) => setCodeInsertText(e.target.value)}
-                  placeholder="Paste code here..."
-                  className="min-h-[160px] px-3 py-2 text-sm rounded border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200 font-mono"
-                />
-              </>
-            )}
-
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                className="px-3 py-2 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-sm"
-                onClick={() => setCodeInsertOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                className="px-3 py-2 rounded bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                disabled={!String(codeInsertText || '').trim()}
-                onClick={confirmCodeInsert}
-              >
-                Insert
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    )}
     {spacingInsertOpen && (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
         <div className="w-[92vw] max-w-md bg-white rounded-lg shadow-xl border border-slate-200 flex flex-col">
@@ -3511,7 +3389,7 @@ export default function LiveLatexEditor() {
         localCompilerUrl={localCompilerUrl}
         onLocalCompilerUrlChange={changeLocalCompilerUrl}
         autosaveEnabled={Boolean(documents.workspace?.enabled)}
-        autosaveDisabled={!documents.workspace || documents.recovering || documentBusy || Boolean(documents.problem)}
+        autosaveDisabled={!documents.workspace || documentBusy || Boolean(documents.problem)}
         autosaveProblem={documents.problem}
         onToggleAutosave={() => runDocumentAction(documents.toggle)}
         onShowLogs={showCompileLog}

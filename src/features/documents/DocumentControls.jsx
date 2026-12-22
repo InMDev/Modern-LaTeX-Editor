@@ -53,7 +53,7 @@ export function DocumentTitle({ disabled, name, renaming, setRenaming, onRename 
   );
 }
 
-function Modal({ title, onClose, children, wide = false }) {
+function HistoryModal({ onClose, children }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
@@ -65,29 +65,14 @@ function Modal({ title, onClose, children, wide = false }) {
     };
   }, []);
   return (
-    <dialog ref={ref} aria-label={title} onCancel={(event) => { event.preventDefault(); onClose?.(); }}
-      className={`m-auto ${wide ? 'w-[min(96vw,72rem)]' : 'w-[min(92vw,36rem)]'} max-h-[85dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/40`}>
+    <dialog ref={ref} aria-label="Version history" onCancel={(event) => { event.preventDefault(); onClose?.(); }}
+      className="m-auto w-[min(96vw,72rem)] max-h-[85dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/40">
       <header className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">{title}</h2>
-        {title === 'Version history' && <button type="button" aria-label="Close version history" disabled={!onClose} onClick={onClose} className="inline-flex h-9 w-9 items-center justify-center rounded hover:bg-slate-100 disabled:opacity-50"><X size={18} /></button>}
+        <h2 className="text-lg font-semibold">Version history</h2>
+        <button type="button" aria-label="Close version history" disabled={!onClose} onClick={onClose} className="inline-flex h-9 w-9 items-center justify-center rounded hover:bg-slate-100 disabled:opacity-50"><X size={18} /></button>
       </header>
       {children}
     </dialog>
-  );
-}
-
-export function RecoveryDialog({ draft, busy, problem, onRestore, onDecline, onDownload }) {
-  return (
-    <Modal title="Recover document">
-      <p className="text-sm text-slate-700">This browser has an autosaved copy of <strong className="break-all">{draft.doc.name}</strong> from {new Date(draft.at).toLocaleString()}.</p>
-      <p className="mt-1 text-sm text-slate-700">{problem ? 'Download the draft to keep a copy, or continue without changing the saved draft.' : 'If you keep the current document, the autosaved copy moves to Version history.'}</p>
-      {problem && <p role="alert" className="mt-2 text-sm text-red-700">{problem}</p>}
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" className={primary} disabled={busy || Boolean(problem)} onClick={onRestore}>Restore draft</button>
-        <button type="button" className={button} disabled={busy} onClick={onDecline}>Keep current document</button>
-        <button type="button" className={button} onClick={onDownload}>Download draft</button>
-      </div>
-    </Modal>
   );
 }
 
@@ -130,7 +115,7 @@ export function HistoryDialog({ draft, versions, current, busy, problem, onClose
   const [message, setMessage] = useState('');
   const selected = entries.find((entry) => entry.id === selectedId) || entries[0];
   return (
-    <Modal title="Version history" onClose={busy ? undefined : onClose} wide>
+    <HistoryModal onClose={busy ? undefined : onClose}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-600">Saved in this browser · Up to {VERSION_LIMIT} previous versions</p>
         <button type="button" className={button} disabled={busy || Boolean(problem)} onClick={async () => { setMessage(''); if (await onSave()) setMessage('Version saved.'); }}>Save version</button>
@@ -163,6 +148,6 @@ export function HistoryDialog({ draft, versions, current, busy, problem, onClose
           </div>
         </div>
       )}
-    </Modal>
+    </HistoryModal>
   );
 }

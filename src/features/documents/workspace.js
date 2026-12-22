@@ -74,14 +74,6 @@ export function reviseWorkspace(workspace, action, at) {
       }
       return next({ draft: { at, doc: action.doc } });
     }
-    case 'decline':
-      if (!draft) return workspace;
-      archiveDraft();
-      return next({ draft: action.currentChanged ? { at, doc: action.doc } : null });
-    case 'recover':
-      if (!draft || !action.currentChanged) return workspace;
-      addVersion(action.doc);
-      return history === versions ? workspace : next();
     case 'toggle':
       if (enabled === action.enabled) return workspace;
       if (action.enabled) return next({ enabled: true, draft: action.doc ? { at, doc: action.doc } : null });

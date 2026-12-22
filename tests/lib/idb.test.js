@@ -27,10 +27,6 @@ const makeIndexedDb = ({
       return makeReq({ result: record.id });
     },
     get: (id) => makeReq({ result: records.get(id) }),
-    delete: (id) => {
-      records.delete(id);
-      return makeReq({ result: undefined });
-    },
   };
 
   const db = {
@@ -83,7 +79,7 @@ describe('idb image store', () => {
 
     try {
       vi.resetModules();
-      const { putImageFile, getImageRecord, deleteImage } = await import('../../src/lib/idb.js');
+      const { putImageFile, getImageRecord } = await import('../../src/lib/idb.js');
 
       const file = { name: 'a.png', type: 'image/png', lastModified: 123 };
       const { id, record } = await putImageFile(file);
@@ -96,8 +92,7 @@ describe('idb image store', () => {
 
       const stored = await getImageRecord(id);
       expect(stored?.id).toBe(id);
-      await deleteImage(id);
-      expect(await getImageRecord(id)).toBeUndefined();
+      expect(await getImageRecord('missing')).toBeUndefined();
     } finally {
       globalThis.indexedDB = original;
     }

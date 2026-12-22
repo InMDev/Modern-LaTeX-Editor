@@ -32,7 +32,7 @@ describe('CompilerSettings Integration', () => {
     render(<LiveLatexEditor />);
     
     // Open File Dropdown
-    const fileMenuButton = screen.getByRole('button', { name: /file/i });
+    const fileMenuButton = await screen.findByRole('button', { name: /file/i });
     fireEvent.click(fileMenuButton);
 
     // Click Settings option
@@ -48,7 +48,7 @@ describe('CompilerSettings Integration', () => {
     render(<LiveLatexEditor />);
     
     // Open Settings Modal
-    fireEvent.click(screen.getByRole('button', { name: /file/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /file/i }));
     fireEvent.click(screen.getByRole('menuitem', { name: /settings/i }));
 
     // Verify default state
@@ -96,7 +96,7 @@ describe('CompilerSettings Integration', () => {
     render(<LiveLatexEditor />);
 
     // Click Export PDF, which triggers export PDF compilation
-    const fileMenuButton = screen.getByRole('button', { name: /file/i });
+    const fileMenuButton = await screen.findByRole('button', { name: /file/i });
     fireEvent.click(fileMenuButton);
     const exportOption = screen.getByRole('menuitem', { name: /export pdf/i });
     
@@ -131,7 +131,7 @@ describe('CompilerSettings Integration', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
     render(<LiveLatexEditor />);
-    fireEvent.click(screen.getByRole('button', { name: /file/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /file/i }));
     fireEvent.click(screen.getByRole('menuitem', { name: /export pdf/i }));
     expect((await screen.findByRole('status')).textContent).toBe('Downloading compiler… 42%');
     finish({ pdf: new Blob(['%PDF-']), log: 'Success' });
@@ -149,7 +149,7 @@ describe('CompilerSettings Integration', () => {
     render(<LiveLatexEditor />);
 
     // Trigger export to check error modal message contents
-    const fileMenuButton = screen.getByRole('button', { name: /file/i });
+    const fileMenuButton = await screen.findByRole('button', { name: /file/i });
     fireEvent.click(fileMenuButton);
     const exportOption = screen.getByRole('menuitem', { name: /export pdf/i });
     fireEvent.click(exportOption);

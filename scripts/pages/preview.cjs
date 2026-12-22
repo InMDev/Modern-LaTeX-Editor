@@ -40,7 +40,6 @@ function serveFile(res, filePath) {
   const type = MIME[ext] || 'application/octet-stream';
   fs.readFile(filePath, (err, buf) => {
     if (err) {
-      if (ext === '.html') return send(res, 404, 'Not found', 'text/plain; charset=utf-8');
       return send(res, 404, 'Not found', 'text/plain; charset=utf-8');
     }
     send(res, 200, buf, type);

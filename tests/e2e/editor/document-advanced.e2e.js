@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { blockExternalRequests } from '../../support/documentJourney.js';
+import { blockExternalRequests, readStoredWorkspace } from '../../support/documentJourney.js';
 
 const before = String.raw`\documentclass{article}
 \begin{document}
@@ -61,12 +61,14 @@ test('invalid names cannot replace a valid name, and empty save gets the right f
   expect(await readFile(await saved.path(), 'utf8')).toBe('');
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
   await page.reload();
-  await page.getByRole('dialog', { name: 'Recover document' }).getByRole('button', { name: 'Restore draft' }).click();
   await expect(src(page)).toHaveValue('');
+  await expect(rename).toContainText('Résumé 2026');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('corrupt future storage is not overwritten and the editor remains usable', async ({ page, baseURL }) => {
   await page.goto(baseURL);
+  await expect(src(page)).toBeVisible();
   await page.evaluate(async () => {
     await new Promise((resolve, reject) => {
       const request = indexedDB.open('texure-documents', 1);
@@ -85,33 +87,24 @@ test('corrupt future storage is not overwritten and the editor remains usable', 
   const download = page.waitForEvent('download');
   await menu(page, 'Save');
   expect(await readFile(await (await download).path(), 'utf8')).toBe(after);
-  const preserved = await page.evaluate(async () => new Promise((resolve, reject) => {
-    const request = indexedDB.open('texure-documents', 1);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const tx = request.result.transaction('workspaces', 'readonly');
-      const get = tx.objectStore('workspaces').get('/');
-      get.onsuccess = () => resolve(get.result);
-      get.onerror = () => reject(get.error);
-    };
-  }));
-  expect(preserved).toEqual({ schema: 987, important: 'do not replace' });
+  expect(await readStoredWorkspace(page, baseURL)).toEqual({ schema: 987, important: 'do not replace' });
 });
 
 
-test('slow startup recovery does not discard an edit made before storage loads', async ({ page, baseURL }) => {
+test('slow startup loads the saved draft before accepting edits', async ({ page, baseURL }) => {
   await page.goto(baseURL);
   await src(page).fill(before);
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
   await page.addInitScript(() => {
     const actualOpen = indexedDB.open.bind(indexedDB);
+    const ready = new Promise((resolve) => { window.finishWorkspaceLoad = resolve; });
     indexedDB.open = (name, version) => {
       const real = actualOpen(name, version);
       if (name !== 'texure-documents') return real;
       return new Proxy(real, {
         set(target, prop, value) {
           if (prop === 'onsuccess') {
-            target.onsuccess = (event) => setTimeout(() => value.call(target, event), 1000);
+            target.onsuccess = (event) => ready.then(() => value.call(target, event));
             return true;
           }
           return Reflect.set(target, prop, value, target);
@@ -121,14 +114,14 @@ test('slow startup recovery does not discard an edit made before storage loads',
     };
   });
   await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByText('Opening document…')).toBeVisible();
+  await expect(src(page)).toHaveCount(0);
+  await page.evaluate(() => window.finishWorkspaceLoad());
+  await expect(src(page)).toHaveValue(before);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await src(page).fill(after);
-  const recovery = page.getByRole('dialog', { name: 'Recover document' });
-  await expect(recovery).toBeVisible();
-  await recovery.getByRole('button', { name: 'Keep current document' }).click();
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
-  await page.reload();
-  await page.getByRole('dialog', { name: 'Recover document' }).getByRole('button', { name: 'Restore draft' }).click();
-  await expect(src(page)).toHaveValue(after);
+  expect((await readStoredWorkspace(page, baseURL)).draft.doc.source).toBe(after);
 });
 
 
@@ -151,7 +144,7 @@ test('immediate unload warns while the latest edits have not been saved', async 
   expect(safe).toBe(false);
 });
 
-test('restoring the current version refreshes a stale draft before recovery', async ({ page, baseURL }) => {
+test('restoring the current version refreshes a stale draft before reopening', async ({ page, baseURL }) => {
   await page.addInitScript(() => {
     const originalSetInterval = window.setInterval.bind(window);
     window.allowTestAutosave = true;
@@ -169,18 +162,7 @@ test('restoring the current version refreshes a stale draft before recovery', as
 
   await src(page).fill(after);
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
-  const storedDraft = () => page.evaluate(async () => new Promise((resolve, reject) => {
-    const request = indexedDB.open('texure-documents', 1);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      const tx = db.transaction('workspaces', 'readonly');
-      const get = tx.objectStore('workspaces').get('/');
-      get.onsuccess = () => resolve(get.result?.draft?.doc?.source);
-      get.onerror = () => reject(get.error);
-      tx.oncomplete = () => db.close();
-    };
-  }));
+  const storedDraft = async () => (await readStoredWorkspace(page, baseURL))?.draft?.doc.source;
   await expect.poll(storedDraft).toBe(after);
   await page.evaluate(() => { window.allowTestAutosave = false; });
   await src(page).fill(before);
@@ -193,7 +175,5 @@ test('restoring the current version refreshes a stale draft before recovery', as
   await expect.poll(storedDraft).toBe(before);
 
   await page.reload();
-  const recovery = page.getByRole('dialog', { name: 'Recover document' });
-  await recovery.getByRole('button', { name: 'Restore draft' }).click();
   await expect(src(page)).toHaveValue(before);
 });

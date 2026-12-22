@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - *checkout
       - *node
@@ -64,8 +64,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Run editor journeys and real local PDF export
         env:
-          SHARD: ${{ matrix.shard }}
-        run: npm run test:e2e -- --shard="$SHARD/2" --trace=retain-on-failure --global-timeout=2400000
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: npm run test:e2e -- --shard="$SHARD" --workers=2 --trace=retain-on-failure --global-timeout=2400000
       - name: Preserve failed editor evidence
         if: failure()
         uses: actions/upload-artifact@v7

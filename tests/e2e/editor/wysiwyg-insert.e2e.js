@@ -151,7 +151,7 @@ test('code block edits language and code, and Tab/Shift+Tab indent inside it', a
   await expect(editor(page).locator('textarea.texure-code-input')).toHaveValue('def f():\nreturn 1');
 });
 
-for (const { label, button, heading, length, selector, cssProp, cssValue, cmd } of [
+for (const { label, button, heading, length, selector, cssProp, cmd } of [
   { label: 'horizontal', button: 'hspace', heading: 'Insert Horizontal Space', length: '2em', selector: 'span', cssProp: 'width', cmd: '\\hspace{2em}' },
   { label: 'vertical', button: 'vspace', heading: 'Insert Vertical Space', length: '12pt', selector: 'div', cssProp: 'height', cmd: '\\vspace{12pt}' },
 ]) {

@@ -22,6 +22,17 @@ describe('RibbonToolbar', () => {
     expect(container.firstChild).toBeNull();
   });
 
+  it.each([
+    ['Zoom Out', 0.5],
+    ['Zoom In', 2],
+  ])('keeps both %s controls within the zoom limit', (label, limit) => {
+    const onZoomChange = vi.fn();
+    render(<RibbonToolbar enableVisualTopbar zoom={limit} onZoomChange={onZoomChange} actions={{}} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'View' }));
+    for (const button of screen.getAllByRole('button', { name: label })) fireEvent.click(button);
+    expect(onZoomChange.mock.calls).toEqual([[limit], [limit]]);
+  });
+
   it('renders font controls and calls actions for size/family', () => {
     const applyFontSizePx = vi.fn();
     const applyFontFamily = vi.fn();

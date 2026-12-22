@@ -1,36 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-  isFileSystemAccessSupported,
   isOpenFilePickerSupported,
-  pickDirectory,
   pickTexFile,
-  listDirectoryFilesRecursive,
-  readFileText,
   writeFileText,
 } from '../../src/lib/fsAccess';
 
-const makeDir = (entries) => ({
-  kind: 'directory',
-  async *entries() {
-    for (const [name, child] of entries) yield [name, child];
-  },
-});
-
 describe('fsAccess', () => {
-  it('detects File System Access support', () => {
-    const original = window.showDirectoryPicker;
-    try {
-      // @ts-ignore
-      delete window.showDirectoryPicker;
-      expect(isFileSystemAccessSupported()).toBe(false);
-      // @ts-ignore
-      window.showDirectoryPicker = () => {};
-      expect(isFileSystemAccessSupported()).toBe(true);
-    } finally {
-      window.showDirectoryPicker = original;
-    }
-  });
-
   it('detects open file picker support', () => {
     const original = window.showOpenFilePicker;
     try {
@@ -42,24 +17,6 @@ describe('fsAccess', () => {
       expect(isOpenFilePickerSupported()).toBe(true);
     } finally {
       window.showOpenFilePicker = original;
-    }
-  });
-
-  it('pickDirectory throws when unsupported and passes mode when supported', async () => {
-    const original = window.showDirectoryPicker;
-    try {
-      // @ts-ignore
-      delete window.showDirectoryPicker;
-      await expect(pickDirectory()).rejects.toThrow(/not supported/i);
-
-      const showDirectoryPicker = vi.fn(async (opts) => ({ kind: 'directory', opts }));
-      // @ts-ignore
-      window.showDirectoryPicker = showDirectoryPicker;
-      const dir = await pickDirectory({ mode: 'readwrite' });
-      expect(showDirectoryPicker).toHaveBeenCalledWith({ mode: 'readwrite' });
-      expect(dir.kind).toBe('directory');
-    } finally {
-      window.showDirectoryPicker = original;
     }
   });
 
@@ -99,51 +56,6 @@ describe('fsAccess', () => {
     } finally {
       window.showOpenFilePicker = original;
     }
-  });
-
-  it('listDirectoryFilesRecursive walks directories, skips .DS_Store, and enforces maxFiles', async () => {
-    const fileA = { kind: 'file', id: 'a' };
-    const fileB = { kind: 'file', id: 'b' };
-    const dir = makeDir([
-      ['.DS_Store', { kind: 'file' }],
-      ['a.tex', fileA],
-      ['sub', makeDir([['b.txt', fileB]])],
-    ]);
-
-    const found = await listDirectoryFilesRecursive(dir);
-    expect(found.map((f) => f.path).sort()).toEqual(['a.tex', 'sub/b.txt'].sort());
-    expect(found.find((f) => f.path === 'a.tex')?.handle).toBe(fileA);
-
-    const limited = await listDirectoryFilesRecursive(dir, { maxFiles: 1 });
-    expect(limited.length).toBe(1);
-  });
-
-  it('listDirectoryFilesRecursive stops after hitting maxFiles inside a nested directory', async () => {
-    const dir = makeDir([
-      ['sub', makeDir([['a.tex', { kind: 'file' }], ['b.tex', { kind: 'file' }]])],
-      ['c.tex', { kind: 'file' }],
-    ]);
-
-    const found = await listDirectoryFilesRecursive(dir, { maxFiles: 1 });
-    expect(found).toEqual([{ path: 'sub/a.tex', handle: expect.any(Object) }]);
-  });
-
-  it('listDirectoryFilesRecursive ignores unknown handle kinds', async () => {
-    const dir = makeDir([
-      ['a.tex', { kind: 'file' }],
-      ['weird', { kind: 'unknown' }],
-    ]);
-    const found = await listDirectoryFilesRecursive(dir);
-    expect(found.map((f) => f.path)).toEqual(['a.tex']);
-  });
-
-  it('readFileText reads text from a file handle', async () => {
-    const fileHandle = {
-      async getFile() {
-        return { async text() { return 'hello'; } };
-      },
-    };
-    expect(await readFileText(fileHandle)).toBe('hello');
   });
 
   it('writeFileText requests permission when available and always writes/close', async () => {

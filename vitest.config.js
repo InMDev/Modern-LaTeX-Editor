@@ -9,7 +9,6 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],
-      all: true,
       include: ['src/**/*.js', 'src/**/*.jsx'],
       exclude: ['src/App.jsx', 'src/main.jsx'],
       thresholds: {

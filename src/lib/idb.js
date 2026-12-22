@@ -52,11 +52,3 @@ export const getImageRecord = async (id) => {
   const store = tx.objectStore(STORE_IMAGES);
   return await txRequest(store.get(id));
 };
-
-export const deleteImage = async (id) => {
-  const db = await openDb();
-  const tx = db.transaction(STORE_IMAGES, 'readwrite');
-  const store = tx.objectStore(STORE_IMAGES);
-  await txRequest(store.delete(id));
-};
-

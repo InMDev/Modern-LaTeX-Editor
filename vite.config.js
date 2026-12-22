@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(() => {
   const enableRtex = process.env.VITE_ENABLE_RTEX === 'true';
   const proxy = {
     '/api/latexonline': {

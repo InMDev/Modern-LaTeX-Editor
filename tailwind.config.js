@@ -4,9 +4,6 @@ export default {
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx,html}",
   ],
-  theme: {
-    extend: {},
-  },
   plugins: [
     require('@tailwindcss/typography')
   ],

@@ -34,6 +34,5 @@ export async function runHistoryDiffJourney(page, baseURL, testInfo) {
   await expect(history).toHaveCount(0);
   await expect(source).toHaveValue(previous);
   await page.reload();
-  await page.getByRole('dialog', { name: 'Recover document' }).getByRole('button', { name: 'Restore draft' }).click();
   await expect(source).toHaveValue(previous);
 }
