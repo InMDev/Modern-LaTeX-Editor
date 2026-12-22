@@ -26,6 +26,12 @@ npm run build
 npm run preview
 ```
 
+## Adjust page layout
+
+Drag the left or right handle on the visual ruler to change that margin. With a handle focused, use the arrow keys for 0.05-inch steps or Page Up and Page Down for half-inch steps. Open **Page layout** above the ruler to enter any of the four margins in inches or choose line spacing. Changes appear immediately in the visual page and source. Visual Undo restores a whole drag in one step.
+
+Texure reads standard one-sided, one-column `article` and `report` layouts on letter, legal, and A4 paper, literal `geometry` margins, and numeric `\linespread` declarations. PDF export uses those native LaTeX settings. Use Source for templates with custom page geometry, per-page margins, or conditional layout commands.
+
 ## Paste a spreadsheet table
 
 Copy a rectangular range from a spreadsheet and paste it into the visual editor. Texure imports the displayed cell text and writes a standard LaTeX `tabular`. Tab and Shift+Tab move between cells. At either edge they return to the document. Rectangular tab-separated text works too. A single column needs spreadsheet HTML to distinguish it from ordinary multiline prose. The imported grid stores literal values, including percent signs, ampersands, and multiline cells.
