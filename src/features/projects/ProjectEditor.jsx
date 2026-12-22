@@ -6,6 +6,7 @@ import { addFiles, deleteFile, importFolder, isTexFile, moveFile, readProjectFil
 import { projectZip } from './projectZip';
 import { useProject } from './useProject';
 import ProjectTree from './ProjectTree';
+import ShareButton from '../sharing/ShareButton';
 
 const button = 'rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 const field = 'w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-sm';
@@ -88,6 +89,7 @@ export default function ProjectEditor() {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button className={button} onClick={() => folderRef.current.click()}>Open folder</button>
+        <ShareButton getProject={() => latest.current} disabled={!project.files.length} />
         <button className={button} disabled={!project.files.length} onClick={() => run(() => {
           const url = URL.createObjectURL(projectZip(project));
           const link = document.createElement('a');

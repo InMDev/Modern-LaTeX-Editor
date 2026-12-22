@@ -48,6 +48,7 @@ import { normalizeLatexForPdf } from './features/compiler/pdfDocument';
 import { DEFAULT_NAME, documentName, downloadName } from './features/documents/workspace';
 import { useDocumentWorkspace } from './features/documents/useDocumentWorkspace';
 import { loadWorkspace } from './features/documents/workspaceStore';
+import ShareButton from './features/sharing/ShareButton';
 import { DocumentTitle, HistoryDialog } from './features/documents/DocumentControls';
 
 // --- ENV FLAGS ---
@@ -3163,6 +3164,10 @@ function Editor({ initialWorkspace }) {
             Status
           </button>
         )}
+        <ShareButton document disabled={documentBusy} getProject={async () => {
+          const { documentProject } = await import('./features/sharing/sharedProject');
+          return documentProject(docName, latexCode);
+        }} />
         <button type="button" aria-label="Version history" title="Version history"
           disabled={!documents.workspace || documentBusy}
           onClick={() => setHistoryOpen(true)}

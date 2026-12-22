@@ -9,6 +9,7 @@
     "prebuild": "npm run prepare:compiler",
     "build": "vite build",
     "preview": "vite preview",
+    "share:serve": "node scripts/share-server.mjs",
     "test": "vitest --run --coverage",
     "test:e2e": "playwright test",
     "build:pages": "node scripts/compiler/prepare-browser-compiler.cjs && node scripts/pages/build.cjs",
@@ -22,7 +23,8 @@
     "lucide-react": "^0.453.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "texlyre-busytex": "1.4.1"
+    "texlyre-busytex": "1.4.1",
+    "yjs": "13.6.33"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
