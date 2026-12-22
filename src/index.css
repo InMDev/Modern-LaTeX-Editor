@@ -242,3 +242,12 @@
     padding: 0;
     border: 0;
 }
+
+.latex-render-visual-editor input.texure-footnote {
+  vertical-align: super;
+  font: inherit;
+  font-size: 0.75em;
+  line-height: 1;
+  cursor: pointer;
+  color: #1d4ed8;
+}
