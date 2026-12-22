@@ -3041,6 +3041,12 @@ function Editor({ initialWorkspace }) {
                     onSelect: () => window.open('?mode=project', '_blank', 'noopener'),
                   },
                   {
+                    key: 'bibliography',
+                    label: 'Project bibliography',
+                    subtle: 'Manage citations in the project workspace',
+                    onSelect: () => window.open('?mode=project&bibliography=1', '_blank', 'noopener'),
+                  },
+                  {
                     key: 'save',
                     label: saving ? 'Saving…' : 'Save',
                     subtle: activeFileHandle ? (activeFilePath ? `Save ${activeFilePath}` : 'Save current file') : 'Download as .tex',
