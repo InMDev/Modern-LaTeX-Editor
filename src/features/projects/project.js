@@ -62,7 +62,7 @@ export function deleteFile(project, path) {
 export function searchProject(files, query, limit = 200) {
   const matches = [];
   if (!query) return matches;
-  const pattern = new RegExp(query.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g, '\\$&'), 'iu');
+  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
   for (const { path, content } of files) {
     if (typeof content !== 'string') continue;
     let line = 0;

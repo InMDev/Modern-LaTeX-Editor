@@ -60,6 +60,14 @@ Autosave keeps the current source in this browser, separately for each site and 
 
 Browser storage can be cleared, denied, or evicted, so download important work as a backup. The last edit may not survive a sudden close before autosave completes. If two tabs edit the same local workspace, a stale tab warns instead of overwriting a newer draft; download its copy before reloading.
 
+## Work with a project folder
+
+Choose **File → Project mode** to open a separate workspace. **Open folder** imports its files, including subfolders and images. Select a file in the sidebar to edit its source or preview an image. **Search project** finds matching lines across text files and selects the match in its file. Use **Add file** or **Rename or move** with a relative path such as `chapters/intro.tex`. After moving a file, update any LaTeX references to its old path.
+
+Choose **Root TeX file** to set the document that **Preview PDF** builds. BusyTeX resolves `\input`, `\include` and image paths from the root document’s directory and keeps the entire project available during compilation. PNG and JPEG images compile directly. For referenced BMP files the browser prepares PNG data for pdfLaTeX. **Download PDF** saves the preview. Editing a file or changing the root clears the current preview.
+
+The project and its root and active file recover together from this browser’s IndexedDB. **Export project** downloads a ZIP with the relative paths and original asset bytes. Extract it to reopen the folder elsewhere. Project edits affect the imported copy. Your single-document draft and history stay in their own workspace.
+
 ## Set text in columns
 
 In Source or Split view, put `\usepackage{multicol}` in the preamble and wrap the paragraphs you want to lay out in columns. To apply the layout to the whole body, place the environment immediately inside `\begin{document}` and `\end{document}`.
