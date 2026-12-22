@@ -1,3 +1,5 @@
+import { isColumnCount } from './customLatex';
+
 const TABLE_TAGS = new Set(['table', 'tbody', 'tr', 'td']);
 
 const ALLOWED_TAGS = new Set([
@@ -127,6 +129,7 @@ const BASE_ALLOWED_STYLES = new Set([
   'text-indent',
   'font-weight',
   'font-style',
+  'column-count',
 ]);
 
 // Exact keywords only: these values are copied into the editor and back into LaTeX.
@@ -190,6 +193,7 @@ const sanitizeStyle = (styleText, { allowKatex = false } = {}) => {
     const value = rawValParts.join(':').trim();
     if (!prop || !value) continue;
     if (!allowedStyles.has(prop)) continue;
+    if (prop === 'column-count' && !isColumnCount(value)) continue;
     if (EXACT_STYLE_VALUES[prop]) {
       const keyword = value.toLowerCase();
       if (EXACT_STYLE_VALUES[prop].test(keyword)) out.push(`${prop}: ${keyword}`);

@@ -3,7 +3,7 @@ import katex from 'katex';
 import { siunitxPreviewMode, siunitxCommandTex, siunitxMathTex } from './siunitx';
 import { escapeLatex } from './latexText';
 import { parseSpreadsheet, spreadsheetHtml, spreadsheetLatex } from './spreadsheet';
-import { codeSpanAt, customLatexRanges, findCodeSpans, findScopedGroupEnd, footnoteEnd, footnoteHead, mapCustomLatex } from './customLatex';
+import { codeSpanAt, customLatexRanges, findCodeSpans, findScopedGroupEnd, footnoteEnd, footnoteHead, isColumnCount, mapCustomLatex } from './customLatex';
 import { CODE_ENVIRONMENT_RE, CODE_LANGUAGES, listingOptions, normalizeCodeLanguage, parseListing } from './codeBlock';
 
 // Env flags (evaluated at module load)
@@ -351,6 +351,7 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
 
   if (!nested) {
     content = mapCustomLatex(content, (text) => text.replace(/\r\n?/g, '\n'), (source, block, kind) => {
+      if (kind === 'column-break') return protect('<div class="texure-column-break" contenteditable="false" aria-label="Column break"></div>', true, source);
       if (kind === 'footnote') return protect(buildFootnoteHtml(source), false, source);
       if (kind === 'math') {
         const delimiter = source.startsWith('$') && !source.startsWith('$$') ? '$' : source.slice(0, 2);
@@ -370,7 +371,13 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
       const label = kind === 'math' ? 'Custom LaTeX equation' : block ? 'Custom LaTeX environment' : 'Custom LaTeX command';
       const encoded = escapeHtml(JSON.stringify(source));
       return protect(`<span class="texure-custom-latex" contenteditable="false" data-texure-source="${encoded}"><textarea aria-label="${label}" spellcheck="false" rows="${source.split(/\r\n?|\n/).length}">${escapeHtml(source)}</textarea></span>`, false, source);
-    }, siunitx);
+    }, {
+      includeMath: Boolean(siunitx),
+      renderColumns: (inner, count, source) => {
+        const body = convertLatexSegments(inner, protectedBlocks, reserved, siunitx, true).map(seg => seg.html).join('');
+        return protect(`<div class="texure-columns" style="column-count: ${count}">${body || '<p><br></p>'}</div>`, true, source);
+      },
+    });
   }
 
   const MAX_INDENT_PX = 2000;
@@ -1137,6 +1144,11 @@ const htmlToLatex = (html) => {
           return leftskip(`\n\\begin{quote}\n${prefix}${childContent}${suffix}\n\\end{quote}\n`);
         }
         case 'div':
+          if (node.classList.contains('texure-columns') && isColumnCount(node.style.columnCount)) {
+            return `\n\\begin{multicols}{${node.style.columnCount}}\n${prefix}${childContent.trim()}${suffix}\n\\end{multicols}\n`;
+          }
+          if (node.classList.contains('texure-column-break')) return '\n\\columnbreak\n';
+          // Other editable divs use the same paragraph formatting as p.
         case 'p': {
           const hasIndentStyle = !!(marginLeft || marginRight || paddingLeft || paddingRight || textIndent);
           if (hasIndentStyle) {

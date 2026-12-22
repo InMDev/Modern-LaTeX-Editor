@@ -60,6 +60,23 @@ Autosave keeps the current source in this browser, separately for each site and 
 
 Browser storage can be cleared, denied, or evicted, so download important work as a backup. The last edit may not survive a sudden close before autosave completes. If two tabs edit the same local workspace, a stale tab warns instead of overwriting a newer draft; download its copy before reloading.
 
+## Set text in columns
+
+In Source or Split view, put `\usepackage{multicol}` in the preamble and wrap the paragraphs you want to lay out in columns. To apply the layout to the whole body, place the environment immediately inside `\begin{document}` and `\end{document}`.
+
+```tex
+\begin{multicols}{2}
+First column text, with \textbf{editable emphasis}.
+
+\columnbreak
+Second column text.
+\end{multicols}
+```
+
+Change `2` to a number from 2 to 20. Text flows down each column before continuing in the next. Use a plain `\columnbreak` for a forced break. The visual editor and standalone HTML balance the text continuously and show one column on screens up to 640 CSS pixels wide. PDF export uses native LaTeX column widths, breaks, and pagination. The editor and PDF exporter can supply the package for this simple environment if the preamble omits it.
+
+Editable tables and inline images stay in the column flow. Wide tables and display equations scroll within the browser column. For full-width material, end the environment, place the material, and start another environment. Native `multicol` restricts ordinary figure and table floats inside columns. Floating environments, `multicols*`, optional environment headings or spacing, priority arguments on `\columnbreak`, and computed counts remain editable as LaTeX source. PDF export uses the authored options. [Overleaf’s multiple columns guide](https://www.overleaf.com/learn/latex/Multiple_columns) · [multicol manual](https://mirrors.ctan.org/macros/latex/required/tools/multicol.pdf)
+
 ## Visual footnotes
 
 Select a phrase or place the caret in the visual editor, then choose **Insert → Footnote**. The marker follows the selection. Click the numbered marker, or focus it and press Enter, to edit the note. Moving the paragraph carries the note with it. In ordinary article text, automatic markers follow their document order and a numeric optional argument keeps its explicit number. Notes with LaTeX formatting open as source, and PDF export uses the native LaTeX footnote.
@@ -116,6 +133,8 @@ npm run test:pages
 `npm run test:e2e` starts Vite on `127.0.0.1:4175` and tests the editor and PDF export. Set `TEXURE_VERIFY_PORT` if that port is in use. `npm run test:pages` starts a separate local server and compiles PDFs from the Pages build. The browser tests use fresh browser contexts. They restrict requests to other servers, but they do not replace a network firewall. The Pages tests also verify that bundled KaTeX renders equations without a CDN.
 
 Save any screenshots and traces you want to keep before rerunning the tests. The editor tests replace `test-results/`, and the Pages tests replace `test-results-pages/`.
+
+`npm run test:e2e -- multicols.e2e.js` compares edited sections and automatically balanced whole documents with native PDF coordinates, then opens the standalone HTML offline at desktop and phone widths.
 
 The property tests use a fixed fast-check seed for package inference and preamble cases. The coverage report excludes `src/App.jsx`, `src/main.jsx`, and `scripts/`.
 
