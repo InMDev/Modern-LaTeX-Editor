@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import katex from 'katex';
 import { createPortal } from 'react-dom';
 import {
   Undo,
@@ -231,11 +232,11 @@ function MathPalette({ katexLoaded, activeGroup, onActiveGroupChange, onInsert }
                 title={title}
                 aria-label={title}
               >
-                {sym.preview && katexLoaded && typeof window !== 'undefined' && window.katex ? (
+                {sym.preview && katexLoaded ? (
                   <span
                     className="leading-none"
                     dangerouslySetInnerHTML={{
-                      __html: window.katex.renderToString(sym.preview, { displayMode: false, throwOnError: false }),
+                      __html: katex.renderToString(sym.preview, { displayMode: false, throwOnError: false, trust: false }),
                     }}
                   />
                 ) : sym.char ? (

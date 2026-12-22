@@ -95,6 +95,32 @@ test('Pages migrates an existing remote setting without downloading the compiler
   expect(log.sameOrigin.filter((pathname) => pathname.startsWith(compilerPath))).toEqual([]);
 });
 
+test('Pages renders equations with the bundled math renderer', async ({ page, baseURL }, testInfo) => {
+  await page.goto(baseURL);
+  const source = page.getByRole('textbox', { name: 'LaTeX source' });
+  const visual = page.locator('.latex-render-visual-editor');
+  await source.fill(String.raw`\begin{document}
+Inline $a^2+b^2$.
+\[\frac{1}{2}mv^2\]
+\end{document}`);
+  await expect(visual.locator('.math-inline .katex')).toBeVisible();
+  await expect(visual.locator('.math-block .katex')).toBeVisible();
+  await expect(visual.locator('.math-block math mfrac')).toHaveCount(1);
+  await visual.locator('.math-inline').click();
+  const editor = visual.locator('.math-inline input');
+  await editor.fill(String.raw`\frac{2}{3}`);
+  await expect(page.locator('body > div[style*="position: fixed"] .katex mfrac')).toHaveCount(1);
+  await editor.press('Enter');
+  await expect(visual.locator('.math-inline math mfrac')).toHaveCount(1);
+  await expect(source).toHaveValue(/\\frac\{2\}\{3\}/);
+  await page.evaluate(() => document.fonts.ready);
+  const log = network.get(page);
+  expect(log.sameOrigin.some((pathname) => /\/assets\/KaTeX_.+\.woff2?$/.test(pathname))).toBe(true);
+  expect(log.blocked.filter((url) => /katex/i.test(url))).toEqual([]);
+  expect(log.failedResponses).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath('bundled-math.png'), fullPage: true });
+});
+
 test('built Pages artifact compiles and exports with the in-browser BusyTeX compiler', async ({ page, baseURL }, testInfo) => {
   const log = network.get(page);
   const source = page.locator('textarea[spellcheck="false"]');

@@ -1,4 +1,5 @@
 // LaTeX helpers and WASM compiler integration
+import katex from 'katex';
 
 // Env flags (evaluated at module load)
 const WASM_MODULE = import.meta.env.VITE_WASM_LATEX_MODULE; // optional ESM module id or URL
@@ -248,12 +249,11 @@ const latexToHtml = (latex) => {
     'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
 
   const renderMath = (math, displayMode) => {
-    if (typeof window !== 'undefined' && window.katex) {
-      try {
-        return window.katex.renderToString(math, { displayMode: displayMode, throwOnError: false });
-      } catch (e) { return `<span class="text-red-500">Error</span>`; }
+    try {
+      return katex.renderToString(math, { displayMode, throwOnError: false, trust: false });
+    } catch {
+      return '<span class="text-red-500">Error</span>';
     }
-    return displayMode ? `<div class="math-placeholder">\\[${math}\\]</div>` : `<span class="math-placeholder">$${math}$</span>`;
   };
 
   const protectedBlocks = [];

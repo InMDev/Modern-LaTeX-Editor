@@ -86,22 +86,13 @@ describe('MathToolbar', () => {
     expect(vectorBtn.className).toContain('px-3');
   });
 
-  it('renders KaTeX previews when available', () => {
-    const onInsert = vi.fn();
-    // @ts-ignore
-    window.katex = { renderToString: vi.fn(() => '<span data-katex="1">K</span>') };
-
-    const { container } = render(<MathToolbar onInsert={onInsert} katexLoaded={true} />);
-    expect(window.katex.renderToString).toHaveBeenCalled();
-    expect(container.innerHTML).toContain('data-katex="1"');
+  it('renders previews with the bundled KaTeX package', () => {
+    render(<MathToolbar onInsert={() => {}} katexLoaded={true} />);
+    expect(screen.getByTitle('Superscript').querySelector('.katex')).not.toBeNull();
   });
 
-  it('falls back to label when KaTeX not loaded', () => {
-    const onInsert = vi.fn();
-    // @ts-ignore
-    delete window.katex;
-    render(<MathToolbar onInsert={onInsert} katexLoaded={true} />);
-    const btn = screen.getByTitle('Superscript');
-    expect(btn.querySelector('span.font-sans.text-xs')).not.toBeNull();
+  it('falls back to a label when previews are disabled', () => {
+    render(<MathToolbar onInsert={() => {}} katexLoaded={false} />);
+    expect(screen.getByTitle('Superscript').querySelector('.katex')).toBeNull();
   });
 });

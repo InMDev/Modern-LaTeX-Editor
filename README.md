@@ -10,7 +10,7 @@ Texure is a LaTeX editor with a source view and a rich text view. You can edit i
 
 ## Run locally
 
-Use Node.js 20.19 or later on the 20.x line, or 22.12 or later.
+Use Node.js 22.12 or later. CI runs on Node.js 22. Node.js 20.19 or later also works, but Node.js 20 is no longer supported upstream.
 
 ```bash
 npm install
@@ -61,7 +61,7 @@ npm run verify:pages
 npm run test:pages
 ```
 
-`npm run test:e2e` starts Vite on `127.0.0.1:4175` and tests the editor and PDF export. Set `TEXURE_VERIFY_PORT` if that port is in use. `npm run test:pages` starts a separate local server and compiles PDFs from the Pages build. The browser tests use fresh browser contexts. They restrict requests to other servers, but they do not replace a network firewall or verify KaTeX rendering.
+`npm run test:e2e` starts Vite on `127.0.0.1:4175` and tests the editor and PDF export. Set `TEXURE_VERIFY_PORT` if that port is in use. `npm run test:pages` starts a separate local server and compiles PDFs from the Pages build. The browser tests use fresh browser contexts. They restrict requests to other servers, but they do not replace a network firewall. The Pages tests also verify that bundled KaTeX renders equations without a CDN.
 
 Save any screenshots and traces you want to keep before rerunning the tests. The editor tests replace `test-results/`, and the Pages tests replace `test-results-pages/`.
 

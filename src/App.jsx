@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import katex from 'katex';
 import { DEFAULT_LATEX } from './constants/math';
 import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
 import {
@@ -66,8 +67,6 @@ export default function LiveLatexEditor() {
   const savedSelectionRef = useRef(null);
   const inlineCodeArmedRef = useRef(false);
   const [isInlineCodeActive, setIsInlineCodeActive] = useState(false);
-  const [katexLoaded, setKatexLoaded] = useState(false);
-  const [katexLoadError, setKatexLoadError] = useState('');
   const [isMathActive, setIsMathActive] = useState(false);
   const [activeMathInput, setActiveMathInput] = useState(null);
   const [visualZoom, setVisualZoom] = useState(1);
@@ -104,10 +103,6 @@ export default function LiveLatexEditor() {
   const compilerModeRef = useRef(compilerMode);
   compilerModeRef.current = compilerMode;
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const katexLinkRef = useRef(null);
-  const katexScriptRef = useRef(null);
-  const katexLinkInserted = useRef(false);
-  const katexScriptInserted = useRef(false);
 
   const splitContainerRef = useRef(null);
   const splitDraggingRef = useRef(false);
@@ -167,134 +162,6 @@ export default function LiveLatexEditor() {
     };
   }, [pdfUrl]);
 
-  useEffect(() => {
-    if (typeof window !== 'undefined' && window.katex) {
-      setKatexLoaded(true);
-      return;
-    }
-
-    // Avoid duplicate injection (HMR / remount)
-    katexLinkInserted.current = false;
-    katexScriptInserted.current = false;
-
-    const base = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
-    // Prefer CDN first for reliability (local path only when assets are shipped)
-    const cssCandidates = [
-      'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css',
-      'https://unpkg.com/katex@0.16.9/dist/katex.min.css',
-      `${base}katex/katex.min.css`,
-    ];
-    const jsCandidates = [
-      'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js',
-      'https://unpkg.com/katex@0.16.9/dist/katex.min.js',
-      `${base}katex/katex.min.js`,
-    ];
-
-    const loadCssWithFallback = (linkEl, urls) => {
-      return new Promise((resolve, reject) => {
-        let idx = 0;
-        const tryNext = () => {
-          if (idx >= urls.length) {
-            reject(new Error('All KaTeX CSS sources failed to load.'));
-            return;
-          }
-          const url = urls[idx++];
-          linkEl.href = url;
-        };
-        const onLoad = () => resolve();
-        const onError = () => tryNext();
-        linkEl.addEventListener('load', onLoad, { once: true });
-        linkEl.addEventListener('error', onError);
-        tryNext();
-      });
-    };
-
-    const loadScriptWithFallback = (scriptEl, urls) => {
-      return new Promise((resolve, reject) => {
-        let idx = 0;
-        const tryNext = () => {
-          if (idx >= urls.length) {
-            reject(new Error('All KaTeX JS sources failed to load.'));
-            return;
-          }
-          const url = urls[idx++];
-          scriptEl.src = url;
-        };
-        const onLoad = () => resolve();
-        const onError = () => tryNext();
-        scriptEl.addEventListener('load', onLoad, { once: true });
-        scriptEl.addEventListener('error', onError);
-        tryNext();
-      });
-    };
-
-    const existingLink = document.querySelector('link[data-katex-loader="true"]');
-    if (existingLink) {
-      // @ts-ignore
-      katexLinkRef.current = existingLink;
-    } else {
-      const link = document.createElement("link");
-      link.rel = "stylesheet";
-      link.dataset.katexLoader = 'true';
-      katexLinkRef.current = link;
-      document.head.appendChild(link);
-      katexLinkInserted.current = true;
-    }
-
-    const existingScript = document.querySelector('script[data-katex-loader="true"]');
-    if (existingScript) {
-      // @ts-ignore
-      katexScriptRef.current = existingScript;
-      // If it already loaded, window.katex should exist by now; otherwise wait.
-      const checkLoaded = () => {
-        if (typeof window !== 'undefined' && window.katex) setKatexLoaded(true);
-      };
-      existingScript.addEventListener('load', checkLoaded, { once: true });
-      checkLoaded();
-    } else {
-      const script = document.createElement("script");
-      script.dataset.katexLoader = 'true';
-      script.defer = true;
-      katexScriptRef.current = script;
-      document.head.appendChild(script);
-      katexScriptInserted.current = true;
-    }
-
-    let canceled = false;
-    (async () => {
-      try {
-        setKatexLoadError('');
-        if (katexLinkRef.current) await loadCssWithFallback(katexLinkRef.current, cssCandidates);
-        if (katexScriptRef.current) await loadScriptWithFallback(katexScriptRef.current, jsCandidates);
-        if (!canceled) setKatexLoaded(typeof window !== 'undefined' && !!window.katex);
-      } catch (e) {
-        console.warn('Failed to load KaTeX', e);
-        if (!canceled) {
-          setKatexLoaded(false);
-          setKatexLoadError('Math rendering unavailable (KaTeX failed to load).');
-        }
-      }
-    })();
-
-    return () => {
-      canceled = true;
-      // Remove only what we added (best-effort).
-      try {
-        if (katexScriptInserted.current) katexScriptRef.current?.remove?.();
-      } catch { /* ignore */ }
-      try {
-        if (katexLinkInserted.current) katexLinkRef.current?.remove?.();
-      } catch { /* ignore */ }
-      katexScriptRef.current = null;
-      katexLinkRef.current = null;
-    };
-  }, []);
-
-  // Initial (and KaTeX-ready) render
-  useEffect(() => {
-    setHtmlContent(sanitizeEditorHtml(latexToHtml(latexCode)));
-  }, [katexLoaded]);
-
   const isVisualSurfaceVisible =
     activeTab === 'visual' || (activeTab === 'both' && splitPreviewMode === 'visual');
 
@@ -316,7 +183,7 @@ export default function LiveLatexEditor() {
             visualEditorRef.current.innerHTML = newHtml;
         }
     }
-  }, [latexCode, activeTab, katexLoaded]);
+  }, [latexCode, activeTab]);
 
   // Sync: Visual -> LaTeX
   const handleVisualInput = (e) => {
@@ -1403,7 +1270,7 @@ export default function LiveLatexEditor() {
       window.removeEventListener('resize', onUpdate);
       if (scrollEl) scrollEl.removeEventListener('scroll', onUpdate);
     };
-  }, [imageOverlayTick, activeTab, visualZoom, katexLoaded]);
+  }, [imageOverlayTick, activeTab, visualZoom]);
 
   useEffect(() => {
     const root = visualEditorRef.current;
@@ -1520,7 +1387,7 @@ export default function LiveLatexEditor() {
     for (const img of Array.from(root.querySelectorAll('img'))) {
       applyImageTransformToDom(img);
     }
-  }, [htmlContent, activeTab, katexLoaded]);
+  }, [htmlContent, activeTab]);
 
   useEffect(() => {
     if (!selectedImageKey) return;
@@ -1665,7 +1532,7 @@ export default function LiveLatexEditor() {
       editor.removeEventListener('click', handleClick);
       editor.removeEventListener('pointerdown', handlePointerDown);
     };
-  }, [katexLoaded]); 
+  }, []);
 
 	  const editMathElement = (el) => {
 	        const isBlock = el.classList.contains('math-block');
@@ -1704,13 +1571,8 @@ export default function LiveLatexEditor() {
         const renderContent = () => {
           let html = '';
           try {
-            if (window.katex) {
-              const val = input.value || (isBlock ? '\\quad' : '\\,');
-              html = window.katex.renderToString(val, { displayMode: isBlock, throwOnError: false });
-            } else {
-              const val = input.value || '';
-              html = isBlock ? `\\[${val}\\]` : `$${val}$`;
-            }
+            const val = input.value || (isBlock ? '\\quad' : '\\,');
+            html = katex.renderToString(val, { displayMode: isBlock, throwOnError: false, trust: false });
           } catch (err) {
             html = '<span style="color:#dc2626">Error</span>';
           }
@@ -1757,11 +1619,7 @@ export default function LiveLatexEditor() {
             const newLatex = input.value;
             let rendered = "";
             try {
-                if (window.katex) {
-                    rendered = window.katex.renderToString(newLatex, { displayMode: isBlock, throwOnError: false });
-                } else {
-                    rendered = isBlock ? `\\[${newLatex}\\]` : `$${newLatex}$`;
-                }
+                rendered = katex.renderToString(newLatex, { displayMode: isBlock, throwOnError: false, trust: false });
             } catch(err) { rendered = `<span class="text-red-500">Err</span>`; }
             
             el.setAttribute('data-latex', encodeURIComponent(newLatex));
@@ -2651,7 +2509,7 @@ export default function LiveLatexEditor() {
               enableVisualTopbar={ENABLE_VISUAL_TOPBAR}
               isMathActive={isMathActive}
               isInlineCodeActive={isInlineCodeActive}
-              katexLoaded={katexLoaded}
+              katexLoaded
               zoom={visualZoom}
               onZoomChange={setVisualZoom}
               onInsertMathSymbol={insertMathSymbol}
@@ -2701,11 +2559,6 @@ export default function LiveLatexEditor() {
                   dangerouslySetInnerHTML={{ __html: htmlContent }}
                 />
               </div>
-              {!katexLoaded && katexLoadError && (
-                <div className="mt-3 max-w-[900px] mx-auto text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-2">
-                  {katexLoadError}
-                </div>
-              )}
             </div>
           </div>
         )}

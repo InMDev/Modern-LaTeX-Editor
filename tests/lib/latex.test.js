@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import katex from 'katex';
 import {
   escapeLatex,
   unescapeLatex,
@@ -122,16 +123,11 @@ describe('latex helpers', () => {
   });
 
   it('latexToHtml handles empty verbatim and lstlisting bodies', () => {
-    // @ts-ignore
-    delete window.katex;
     expect(latexToHtml('\\begin{verbatim}\\end{verbatim}')).toContain('texure-codeblock');
     expect(latexToHtml('\\begin{lstlisting}\\end{lstlisting}')).toContain('texure-codeblock');
   });
 
-  it('latexToHtml renders headings and wraps math in placeholders when KaTeX absent', () => {
-    // Ensure no KaTeX in window
-    // @ts-ignore
-    delete window.katex;
+  it('latexToHtml renders headings and math with bundled KaTeX', () => {
     const latex = String.raw`\\documentclass{article}
 \\begin{document}
 \\section{Demo}
@@ -146,35 +142,23 @@ Inline $a+b$ and display:
     expect(html).toContain('class="math-block');
     // data-latex is URL-encoded
     expect(html).toContain('data-latex=');
+    expect(html).toContain('class="katex"');
+    expect(html).toContain('<math');
   });
 
-  it('latexToHtml uses KaTeX when available and falls back on render errors', () => {
-    // @ts-ignore
-    window.katex = {
-      renderToString: vi
-        .fn()
-        .mockImplementationOnce(() => '<span data-katex="ok">K</span>')
-        .mockImplementationOnce(() => {
-          throw new Error('bad katex');
-        }),
-    };
-
-    const latex = `\\begin{document}
-\\section{Demo}
-Inline $a+b$ and display:
-\\[ E = mc^2 \\]
-\\end{document}`;
-
-    const html = latexToHtml(latex);
-    expect(html).toContain('data-katex="ok"');
-    expect(html).toContain('text-red-500');
+  it('keeps untrusted math options disabled and handles renderer errors', () => {
+    const render = vi.spyOn(katex, 'renderToString').mockImplementationOnce(() => {
+      throw new Error('bad katex');
+    });
+    try {
+      expect(latexToHtml('$a+b$')).toContain('text-red-500');
+      expect(render).toHaveBeenCalledWith('a+b', { displayMode: false, throwOnError: false, trust: false });
+    } finally {
+      render.mockRestore();
+    }
   });
 
   it('latexToHtml converts common formatting, lists, images, and protected blocks', () => {
-    // Ensure KaTeX absent to cover placeholder branch too.
-    // @ts-ignore
-    delete window.katex;
-
     const latex = `\\section{S}
 \\textbf{B} \\textit{I} \\underline{U} \\textsf{Sans}
 \\tiny tiny \\small small \\large large \\Large XL \\huge huge
@@ -226,8 +210,6 @@ Line\\\\break
   });
 
   it('latexToHtml converts leftskip indentation blocks', () => {
-    // @ts-ignore
-    delete window.katex;
     const latex = String.raw`\begin{document}
 {\leftskip=7.5pt\relax Indented \textbf{B}.\par}
 {\leftskip=1pt\relax Pt.\par}
@@ -244,8 +226,6 @@ Line\\\\break
   });
 
   it('latexToHtml tolerates invalid leftskip lengths', () => {
-    // @ts-ignore
-    delete window.katex;
     const huge = `1${'0'.repeat(400)}pt`;
     const latex = `\\begin{document}
 {\\leftskip=bad\\relax Bad\\par}
@@ -258,8 +238,6 @@ Line\\\\break
   });
 
   it('latexToHtml syntax-highlights code blocks by language', () => {
-    // @ts-ignore
-    delete window.katex;
     const latex = String.raw`\\begin{document}
 \\begin{lstlisting}[language=JavaScript]
 const x = "hi"; // c
@@ -277,8 +255,6 @@ x += 1;
   });
 
   it('latexToHtml syntax-highlights multiple languages and aliases', () => {
-    // @ts-ignore
-    delete window.katex;
     const latex = String.raw`\begin{document}
 \begin{minted}{js}const x = 1; // c\end{minted}
 \begin{minted}{ts}const y = 2;\end{minted}
@@ -298,8 +274,6 @@ x = 1\end{minted}
   });
 
   it('latexToHtml supports minted, manual spacing, and page breaks', () => {
-    // @ts-ignore
-    delete window.katex;
     const latex = String.raw`\\begin{document}
 Inline: \\mintinline{python}|print("hi")|
 
@@ -323,8 +297,6 @@ const x = 1;
   });
 
   it('latexToHtml supports mintinline brace form', () => {
-    // @ts-ignore
-    delete window.katex;
     // Intentionally omit other curly braces after the code block so the delimiter-form regex doesn't over-match.
     const html = latexToHtml('\\mintinline{js}{a+b}');
     expect(html).toContain('data-texure-code-lang="js"');
@@ -332,8 +304,6 @@ const x = 1;
   });
 
   it('latexToHtml supports lstlisting code blocks', () => {
-    // @ts-ignore
-    delete window.katex;
     const latex = String.raw`\\begin{document}
 \\begin{lstlisting}[language=Python]
 print(1)
@@ -346,8 +316,6 @@ print(1)
   });
 
   it('latexToHtml normalizes lstlisting language names', () => {
-    // @ts-ignore
-    delete window.katex;
     const latex = String.raw`\\begin{document}
 \\begin{lstlisting}[language=sh]
 SHELL
@@ -421,8 +389,6 @@ UNKNOWN
   });
 
   it('latexToHtml handles empty minted/mintinline language and code', () => {
-    // @ts-ignore
-    delete window.katex;
 
     const minted = latexToHtml('\\begin{minted}{}\\end{minted}');
     expect(minted).toContain('data-texure-code-lang="text"');
@@ -437,8 +403,6 @@ UNKNOWN
   });
 
   it('handles empty code blocks and missing widget attrs', () => {
-    // @ts-ignore
-    delete window.katex;
 
     const latex = String.raw`\\begin{document}
 \\begin{verbatim}\\end{verbatim}
@@ -460,8 +424,6 @@ UNKNOWN
   });
 
   it('latexToHtml drops invalid/empty CSS lengths for hspace placeholders', () => {
-    // @ts-ignore
-    delete window.katex;
 
     for (const input of ['\\hspace{nope}', '\\hspace{}']) {
       const html = latexToHtml(input);
@@ -475,8 +437,6 @@ UNKNOWN
   });
 
   it('latexToHtml drops invalid CSS lengths for vspace placeholders', () => {
-    // @ts-ignore
-    delete window.katex;
     const html = latexToHtml('\\vspace{nope}');
     const tag = html.match(/<div[^>]*data-texure-latex="[^"]*vspace\{nope\}[^"]*"[^>]*>/i)?.[0];
     expect(tag).toBeTruthy();
@@ -484,8 +444,6 @@ UNKNOWN
   });
 
   it('latexToHtml drops empty CSS lengths for spacing placeholders', () => {
-    // @ts-ignore
-    delete window.katex;
     const html = latexToHtml('\\vspace{}');
     const tag = html.match(/<div[^>]*data-texure-latex="[^"]*vspace\{\}[^"]*"[^>]*>/i)?.[0];
     expect(tag).toBeTruthy();

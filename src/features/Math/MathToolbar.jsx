@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import katex from 'katex';
 import { Sigma, ZoomIn, ZoomOut } from 'lucide-react';
 import { MATH_GROUPS } from '../../constants/math';
 
@@ -90,8 +91,8 @@ export default function MathToolbar({ onInsert, katexLoaded, zoom, onZoomChange 
                  title={sym.desc || sym.cmd}
                  aria-label={sym.desc || sym.cmd}
                >
-                 {sym.preview && katexLoaded && typeof window !== 'undefined' && window.katex ? (
-                   <span className="leading-none" dangerouslySetInnerHTML={{ __html: window.katex.renderToString(sym.preview, { displayMode: false, throwOnError: false }) }} />
+                 {sym.preview && katexLoaded ? (
+                   <span className="leading-none" dangerouslySetInnerHTML={{ __html: katex.renderToString(sym.preview, { displayMode: false, throwOnError: false, trust: false }) }} />
                  ) : (
                    sym.char ? sym.char : <span className="font-sans text-xs">{sym.label}</span>
                  )}
