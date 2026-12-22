@@ -77,7 +77,18 @@ The property tests use a fixed fast-check seed for package inference and preambl
 
 ## Deploy to GitHub Pages
 
-Set the Pages source to GitHub Actions in the repository settings. The workflow runs the tests, builds the site at `/Modern-LaTeX-Editor/`, and verifies that `dist/404.html` matches `dist/index.html`. It runs the Pages browser tests before deploying the build. Pull requests run the checks without deploying.
+Every branch push runs workflow lint, the Vitest suite, all editor browser tests, and the build, artifact checks, and browser tests for Pages. Pull requests to `main` also test the proposed merge. These jobs run in parallel. Playwright divides the editor suite between two runners and lets both finish if one fails.
+
+Each editor shard has 40 minutes for Playwright inside a 60-minute job. The Pages browser suite has 30 minutes inside a 45-minute build-and-test job. The separate deployment job publishes the tested artifact only after all checks pass and the commit is still at the tip of `main`. GitHub's 10-minute Pages deployment limit starts at publication. [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
+
+Finish setup in the repository settings.
+
+1. In **Settings → Pages**, select **GitHub Actions** as the build source. Enable **Issues** under **Settings → General → Features**.
+2. After **Verify Texure** has run once, edit the active `main` ruleset under **Settings → Rules → Rulesets**. Enable **Require status checks to pass**, select **Verify Texure** from GitHub Actions, and keep **Require a pull request before merging** enabled.
+
+A failed test leaves the last deployed site live and preserves the commit for debugging. Once the reporting workflow is on the default branch, a failed or timed-out branch push opens one repository issue per Actions run with the commit, failed steps, and a link to the logs. A failed retry keeps the original issue.
+
+Failed browser jobs upload available screenshots and traces for seven days. To reproduce an editor shard locally, run `npm run test:e2e -- --shard=1/2` or use `2/2` for the second shard. For a transient failure, use **Actions → the failed run → Re-run failed jobs**. If the one-day site artifact has expired, choose **Re-run all jobs** to rebuild it.
 
 The build checks the release archive's SHA-256 and copies the compiler files into `dist/`. Git does not track the generated compiler files. Pages serves them as static files, so visitors do not need a local TeX installation or an `/api/` proxy.
 

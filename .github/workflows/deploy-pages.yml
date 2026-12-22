@@ -2,99 +2,159 @@ name: Deploy GitHub Pages
 
 on:
   push:
-    branches: [ main ]
+    branches: ['**']
   pull_request:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: pages-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: pages-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+  lint:
+    if: github.event.deleted != true
+    uses: ./.github/workflows/workflow-lint.yml
 
-      - name: Setup Node
+  unit:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - &node
+        name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
-
-      - name: Install
+          cache: npm
+      - &install
+        name: Install dependencies
         run: npm ci
-
       - name: Run unit, integration, and property tests
         run: npm test
 
-      - name: Install Chromium for browser tests
-        run: npx playwright install --with-deps chromium
-
-      - name: Cache pinned browser compiler assets
+  editor:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - &compiler
+        name: Cache pinned browser compiler assets
         uses: actions/cache@v4
         with:
           path: public/browser-compiler/
           key: busytex-assets-v1.4.1-4f63731fe4ec9238d877846074ab424350add6f6e956944def389e6752d2c78b
-
+      - &chromium
+        name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
       - name: Run editor journeys and real local PDF export
-        run: npm run test:e2e
-
-      - name: Build (Vite) for GitHub Pages
         env:
-          BASE_PATH: /Modern-LaTeX-Editor/
-          VITE_ENABLE_RTEX: 'false'
-        run: npm run build:pages
-
-      - name: Verify Pages artifact
-        env:
-          BASE_PATH: /Modern-LaTeX-Editor/
-        run: npm run verify:pages
-
-      - name: Test real PDF compilation from the Pages artifact
-        env:
-          BASE_PATH: /Modern-LaTeX-Editor/
-        run: npm run test:pages
-
-      - name: Preserve browser evidence
-        if: always()
+          SHARD: ${{ matrix.shard }}
+        run: npm run test:e2e -- --shard="$SHARD/2" --trace=retain-on-failure --global-timeout=2400000
+      - name: Preserve failed editor evidence
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: browser-verification
-          path: |
-            test-results/
-            test-results-pages/
+          name: editor-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: test-results/
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Setup Pages
-        if: github.event_name != 'pull_request'
-        uses: actions/configure-pages@v6
-
-      - name: Upload artifact
-        if: github.event_name != 'pull_request'
+  pages:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BASE_PATH: /Modern-LaTeX-Editor/
+      VITE_ENABLE_RTEX: 'false'
+    outputs:
+      artifact: github-pages-${{ github.run_attempt }}
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - *compiler
+      - name: Build for GitHub Pages
+        run: npm run build:pages
+      - name: Verify Pages artifact
+        run: npm run verify:pages
+      - *chromium
+      - name: Test real PDF compilation from the Pages artifact
+        run: npm run test:pages -- --global-timeout=1800000
+      - name: Preserve failed Pages evidence
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pages-tests-attempt-${{ github.run_attempt }}
+          path: test-results-pages/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload tested site
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: dist
 
+  verify:
+    name: Verify Texure
+    needs: [lint, unit, editor, pages]
+    if: always() && github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      main_sha: ${{ steps.main.outputs.sha }}
+    steps:
+      - name: Require all checks to pass
+        env:
+          CHECKS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$CHECKS"
+      - &main_revision
+        name: Check current main revision
+        id: main
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   deploy:
+    needs: [verify, pages]
+    if: github.ref == 'refs/heads/main' && needs.verify.outputs.main_sha == github.sha
     concurrency:
       group: pages-deploy
       cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
-    if: github.event_name != 'pull_request'
     permissions:
+      contents: read
       pages: write
       id-token: write
     steps:
+      # A newer commit may have reached main while this deployment was queued.
+      - *main_revision
       - name: Deploy to GitHub Pages
         id: deployment
+        if: steps.main.outputs.sha == github.sha
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.pages.outputs.artifact }}

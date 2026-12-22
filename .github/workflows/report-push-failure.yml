@@ -1,0 +1,55 @@
+name: Report failed push
+
+on:
+  workflow_run:
+    workflows: [Deploy GitHub Pages]
+    types: [completed]
+
+permissions:
+  actions: read
+  issues: write
+
+jobs:
+  report:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: report-push-${{ github.event.workflow_run.id }}
+    steps:
+      - name: Open an issue for this failed run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          REVISION: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          marker="<!-- texure-ci-run-$RUN_ID -->"
+          issues="repos/$GITHUB_REPOSITORY/issues"
+          existing=$(gh api --paginate "$issues?state=all&creator=github-actions%5Bbot%5D&per_page=100" |
+            jq -r --arg marker "$marker" '.[] | select((.body // "") | contains($marker)) | .html_url')
+          if [[ -n "$existing" ]]; then
+            echo "Already reported at $existing"
+            exit 0
+          fi
+
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs"
+          failed=$(gh api --paginate "$jobs?per_page=100" | jq -r '
+            def failed: .conclusion == "failure" or .conclusion == "timed_out";
+            .jobs[] | select(failed) | .name, (.steps[]? | select(failed) | "  " + .name)' |
+            sed 's/^/    /') || failed=''
+          repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          body="$RUNNER_TEMP/failed-push.md"
+          {
+            printf '%s\n\nPush to branch\n\n    %s\n\n' "$marker" "$BRANCH"
+            printf 'Commit [%s](%s/commit/%s) · [Latest run status](%s/actions/runs/%s)\n\n' \
+              "$REVISION" "$repo_url" "$REVISION" "$repo_url" "$RUN_ID"
+            printf '[Logs and artifacts for failed attempt %s](%s/actions/runs/%s/attempts/%s)\n\n' \
+              "$ATTEMPT" "$repo_url" "$RUN_ID" "$ATTEMPT"
+            printf 'Failed checks\n\n%s\n' "${failed:-See the run logs for details.}"
+          } > "$body"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "CI failed for push ${REVISION:0:12} (run $RUN_ID)" --body-file "$body"

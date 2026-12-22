@@ -28,3 +28,6 @@ playwright-report/
 # Editor
 .vscode/
 .idea/
+
+# Generated, pinned browser compiler assets (installed by script)
+public/browser-compiler/
