@@ -66,7 +66,7 @@ The [bundled local compiler helper](scripts/local-compiler.js) listens on all in
 
 ## Export accessible HTML
 
-Choose **File → Export accessible HTML** to download a standalone reading copy with heading links, selectable code and native MathML. Imported images travel with the file. Remote image URLs become links and unresolved file paths are shown as text, so opening the export makes no network requests.
+Choose **File → Export accessible HTML** to download a standalone reading copy with heading links, selectable code and native MathML. Spreadsheet cells become table cells, footnote links lead to endnotes with return links, and custom LaTeX stays visible as source. Imported images travel with the file. Remote image URLs become links and unresolved file paths are shown as text, so opening the export makes no network requests.
 
 ## Optional development proxy
 

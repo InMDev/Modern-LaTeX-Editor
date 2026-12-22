@@ -64,3 +64,27 @@ it('embeds stored images and leaves remote figures as explicit links without fet
   getImageRecord.mockResolvedValue(undefined);
   await expect(parse('\\includegraphics{texure-image:missing}')).rejects.toThrow(/missing/);
 });
+
+it('preserves the note reference graph for each arrangement of automatic and explicitly reused numbers', async () => {
+  for (let size = 0; size <= 3; size++) {
+    for (let bits = 0; bits < 2 ** size; bits++) {
+      const labels = [];
+      let automatic = 0;
+      const source = Array.from({ length: size }, (_, index) => {
+        const explicit = Boolean(bits & (1 << index));
+        labels.push(String(explicit ? 1 : ++automatic));
+        return `word\\footnote${explicit ? '[1]' : ''}{note ${index}}`;
+      });
+      const doc = await parse(source.join(' '));
+      const refs = Array.from(doc.querySelectorAll('a[role="doc-noteref"]'));
+      expect(refs.map(link => link.textContent)).toEqual(labels);
+      expect(new Set(refs.map(link => link.hash)).size).toBe(size);
+      refs.forEach((ref, i) => {
+        const item = doc.getElementById(ref.hash.slice(1));
+        expect(item.value).toBe(Number(labels[i]));
+        expect(item.textContent).toContain('note ' + i);
+        expect(doc.getElementById(item.querySelector('a[role="doc-backlink"]').hash.slice(1))).toBe(ref);
+      });
+    }
+  }
+});
