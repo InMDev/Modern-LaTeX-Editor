@@ -1,5 +1,7 @@
 // LaTeX helpers and WASM compiler integration
 import katex from 'katex';
+import { escapeLatex } from './latexText';
+import { parseSpreadsheet, spreadsheetHtml, spreadsheetLatex } from './spreadsheet';
 import { CODE_ENVIRONMENT_RE, CODE_LANGUAGES, listingOptions, normalizeCodeLanguage, parseListing } from './codeBlock';
 
 // Env flags (evaluated at module load)
@@ -38,15 +40,6 @@ export const buildCodeBlockHtml = (lang, code, options = [], tempId = '') => {
     '</div>',
   ].join('');
 };
-
-const LATEX_ESCAPES = {
-  '\\': '\\textbackslash{}',
-  '^': '\\textasciicircum{}',
-  '~': '\\textasciitilde{}',
-};
-
-// Single pass so the braces of `\textbackslash{}` are not escaped again.
-const escapeLatex = (text) => text.replace(/[\\{}$&#%_^~]/g, (c) => LATEX_ESCAPES[c] || `\\${c}`);
 
 const unescapeLatex = (text) => {
   return text
@@ -450,6 +443,10 @@ const convertLatexSegments = (input) => {
     .replace(/\\mintinline(?:\[[^\]]*\])?\{([^}]*)\}\{([\s\S]*?)\}/g, (_, lang, c) => {
       const safeLang = escapeHtml(String(lang || '').trim());
       return protect(`<code class="texure-inline-code" data-texure-code-lang="${safeLang}">${escapeHtml(c)}</code>`);
+    })
+    .replace(/\\begin\{tabular\}\{(l+)\}\n([\s\S]*?)\n\\end\{tabular\}/g, (source, columns, body) => {
+      const rows = parseSpreadsheet(columns, body);
+      return rows ? protectBlock(spreadsheetHtml(rows)) : source;
     })
     // Checkbox task lists: protect before inline-math handling so the `$\\square$` marker isn't converted into a math placeholder.
     .replace(/\\begin\{itemize\}(\s*\\item\[\$\\square\$\][\s\S]*?)\\end\{itemize\}/g, (_, i) => (
@@ -909,6 +906,11 @@ const htmlToLatex = (html) => {
         const tag = node.tagName.toLowerCase();
         if (tag === 'div' || tag === 'p' || tag === 'pre') return `\n${cmd}\n`;
         return cmd;
+      }
+
+      if (node.matches('table.texure-table') && node.rows.length && node.rows[0].cells.length) {
+        const rows = Array.from(node.rows, row => Array.from(row.cells, cell => cell.querySelector('textarea')?.value ?? cell.textContent));
+        return `\n${spreadsheetLatex(rows)}\n`;
       }
 
       if (node.classList.contains('texure-codeblock')) {

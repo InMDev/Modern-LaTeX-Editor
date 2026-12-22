@@ -242,3 +242,24 @@
     padding: 0;
     border: 0;
 }
+
+.latex-render-visual-editor .texure-table {
+  width: auto;
+  max-width: 100%;
+  border-collapse: collapse;
+}
+.latex-render-visual-editor .texure-table td {
+  border: 1px solid #cbd5e1;
+  padding: .15em .4em;
+  vertical-align: top;
+}
+.latex-render-visual-editor .texure-table textarea {
+  display: block;
+  field-sizing: content;
+  min-inline-size: 5ch;
+  max-inline-size: 32ch;
+  resize: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
