@@ -165,6 +165,13 @@ export function createBrowserCompiler({
       const active = await initialize();
       try { onProgress?.({ phase: 'compiling' }); } catch { /* ignore */ }
 
+      const main = { path: MAIN_TEX_PATH, content: String(source ?? '') };
+      const files = [main];
+      if (main.content.includes('siunitx')) {
+        const bundle = await fetch(`${busytexBasePath}/siunitx-3.6.8.json`, { signal: AbortSignal.timeout(compileTimeoutMs) });
+        if (!bundle.ok) throw new BrowserCompileError(`Could not load bundled siunitx (HTTP ${bundle.status}).`);
+        files.push(...await bundle.json());
+      }
       let timer = null;
       let detach = () => {};
       try {
@@ -181,7 +188,7 @@ export function createBrowserCompiler({
           );
           // Single-file projects carry no .bib/.idx inputs, and Biber assets are not shipped, so auxiliary tools stay off.
           active
-            .compile([{ path: MAIN_TEX_PATH, content: String(source ?? '') }], MAIN_TEX_PATH, false, false, false, null, 'silent', DRIVER)
+            .compile(files, MAIN_TEX_PATH, false, false, false, null, 'silent', DRIVER)
             .then(resolve, (e) => {
               resetIfCurrent();
               reject(new BrowserCompileError(`BrowserCompiler error: ${e?.message || e}`, { log: printLog(), reason: 'worker' }));

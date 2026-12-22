@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import katex from 'katex';
+import { siunitxPreviewMode, siunitxMathTex } from './lib/siunitx';
 import { DEFAULT_LATEX } from './constants/math';
 import { formatInlineSelection } from './lib/formatInlineSelection';
 import { spreadsheetRows, spreadsheetHtml } from './lib/spreadsheet';
@@ -382,7 +383,7 @@ function Editor({ initialWorkspace }) {
     }
     while (h.redo.length && bytes > VISUAL_HISTORY_BYTES) bytes -= entryBytes(h.redo.shift());
   };
-  const OPEN_MATH_EDITOR = '.math-inline input, .math-block textarea';
+  const OPEN_MATH_EDITOR = '.math-inline input, .math-inline textarea, .math-block textarea';
 
   const nodePath = (root, node) => {
     const path = [];
@@ -627,7 +628,7 @@ function Editor({ initialWorkspace }) {
       codeBlock.setAttribute('data-texure-code-lang', target.value);
     }
     const currentHtml = visualEditorRef.current.innerHTML;
-    const isEditingMath = !!visualEditorRef.current.querySelector('.math-inline input, .math-block textarea');
+    const isEditingMath = !!visualEditorRef.current.querySelector(OPEN_MATH_EDITOR);
     const hasLiteralField = !!visualEditorRef.current.querySelector(LITERAL_TEXT_FIELDS) || target?.matches?.('.texure-custom-latex textarea');
     const maybeClean = maybeSanitizeEditorHtml(currentHtml);
     // Avoid clobbering dynamically-attached listeners (math input, confirm button, live preview)
@@ -2144,10 +2145,14 @@ function Editor({ initialWorkspace }) {
 
 	  const editMathElement = (el) => {
 	        const isBlock = el.classList.contains('math-block');
+        const { preamble, body } = splitLatexDocument(latexCodeRef.current);
+        const siunitx = siunitxPreviewMode(preamble, body) === 'default';
 	        const latex = decodeURIComponent(el.getAttribute('data-latex') || "");
 	        
-	        const input = document.createElement(isBlock ? 'textarea' : 'input');
+	        const multiline = isBlock || (el.hasAttribute('data-texure-math-delimiter') && /[\r\n]/.test(latex));
+	        const input = document.createElement(multiline ? 'textarea' : 'input');
 	        input.value = latex;
+	        const initialValue = input.value;
 	        input.placeholder = 'click me to edit the equation';
 	        input.className = isBlock 
 	          ? "w-full p-2 border-2 border-blue-500 rounded bg-slate-50 font-mono text-sm shadow-inner" 
@@ -2179,7 +2184,7 @@ function Editor({ initialWorkspace }) {
           let html = '';
           try {
             const val = input.value || (isBlock ? '\\quad' : '\\,');
-            html = katex.renderToString(val, { displayMode: isBlock, throwOnError: false, trust: false });
+            html = katex.renderToString(siunitx ? siunitxMathTex(val) ?? val : val, { displayMode: isBlock, throwOnError: false, trust: false });
           } catch (err) {
             html = '<span style="color:#dc2626">Error</span>';
           }
@@ -2229,10 +2234,10 @@ function Editor({ initialWorkspace }) {
         const commit = () => {
             if (committed) return;
             committed = true;
-            const newLatex = input.value;
+            const newLatex = input.value === initialValue ? latex : input.value;
             let rendered = "";
             try {
-                rendered = katex.renderToString(newLatex, { displayMode: isBlock, throwOnError: false, trust: false });
+                rendered = katex.renderToString(siunitx ? siunitxMathTex(newLatex) ?? newLatex : newLatex, { displayMode: isBlock, throwOnError: false, trust: false });
             } catch(err) { rendered = `<span class="text-red-500">Err</span>`; }
             
             el.setAttribute('data-latex', encodeURIComponent(newLatex));

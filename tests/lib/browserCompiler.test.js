@@ -160,6 +160,25 @@ describe('createBrowserCompiler: valid PDF', () => {
     expect(runners[0].compile.mock.calls[0][0]).toEqual([{ path: 'main.tex', content: '' }]);
   });
 
+  it('loads the local siunitx runtime with an unchanged main file and retries a failed download', async () => {
+    const { loadModule, runners } = makeBusyTex();
+    const compiler = createBrowserCompiler({ loadModule });
+    const source = '\\usepackage{siunitx}\n\\qty{5}{\\metre}';
+    const runtime = [{ path: 'siunitx.sty', content: '% test package' }];
+    const fetch = vi.fn().mockResolvedValueOnce({ ok: false, status: 404 })
+      .mockResolvedValueOnce({ ok: true, json: async () => runtime });
+    vi.stubGlobal('fetch', fetch);
+    try {
+      await expect(compiler.compile(source)).rejects.toThrow('Could not load bundled siunitx (HTTP 404)');
+      expect(runners[0].compile).not.toHaveBeenCalled();
+      await compiler.compile(source);
+      expect(fetch.mock.calls[1][0]).toBe(compiler.basePath + '/siunitx-3.6.8.json');
+      expect(runners[0].compile.mock.calls[0][0]).toEqual([{ path: 'main.tex', content: source }, ...runtime]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('initializes once and reuses the runner across compiles', async () => {
     const { loadModule, runners } = makeBusyTex();
     const compiler = createBrowserCompiler({ loadModule });

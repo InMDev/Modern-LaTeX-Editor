@@ -1,5 +1,6 @@
 // LaTeX helpers and WASM compiler integration
 import katex from 'katex';
+import { siunitxPreviewMode, siunitxCommandTex, siunitxMathTex } from './siunitx';
 import { escapeLatex } from './latexText';
 import { parseSpreadsheet, spreadsheetHtml, spreadsheetLatex } from './spreadsheet';
 import { codeSpanAt, customLatexRanges, findCodeSpans, findScopedGroupEnd, footnoteEnd, footnoteHead, mapCustomLatex } from './customLatex';
@@ -310,7 +311,7 @@ const addMeasure = (a, b) => {
   if (b.value === 0) return a;
   return a.unit === b.unit ? { unit: a.unit, value: a.value + b.value } : null;
 };
-const convertLatexSegments = (input, protectedBlocks, reserved, nested = false) => {
+const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested = false) => {
   let content = String(input || '');
 
   const TEXURE_IMAGE_PREFIX = 'texure-image:';
@@ -331,6 +332,12 @@ const convertLatexSegments = (input, protectedBlocks, reserved, nested = false) 
     return `__PROTECTED_BLOCK_${protectedBlocks.length - 1}__`;
   };
   const protectBlock = (str) => protect(str, true);
+  const mathWidget = (source, block, tex = source, delimiter = '', original = source) => {
+    const tag = block ? 'div' : 'span';
+    const type = block ? 'math-block my-4 text-center py-2' : 'math-inline px-1';
+    const marker = delimiter ? ` data-texure-math-delimiter="${delimiter}"` : '';
+    return protect(`<${tag} class="${type} not-prose cursor-pointer hover:bg-blue-50 transition-colors rounded" contenteditable="false" data-latex="${encodeURIComponent(source)}"${marker}>${renderMath(tex, block)}</${tag}>`, block, original);
+  };
   const checkboxIds = new Set();
   const checkboxToken = () => {
     const token = protect('<input type="checkbox" disabled>');
@@ -345,15 +352,25 @@ const convertLatexSegments = (input, protectedBlocks, reserved, nested = false) 
   if (!nested) {
     content = mapCustomLatex(content, (text) => text.replace(/\r\n?/g, '\n'), (source, block, kind) => {
       if (kind === 'footnote') return protect(buildFootnoteHtml(source), false, source);
+      if (kind === 'math') {
+        const delimiter = source.startsWith('$') && !source.startsWith('$$') ? '$' : source.slice(0, 2);
+        const body = source.slice(delimiter.length, -delimiter.length);
+        const tex = siunitxMathTex(body);
+        if (siunitx === 'default' && tex !== null && tex !== body) return mathWidget(body, block, tex, delimiter, source);
+        if (tex === body && delimiter !== '\\(') return source.replace(/\r\n?/g, '\n');
+      } else if (siunitx === 'default' && !block) {
+        const tex = siunitxCommandTex(source);
+        if (tex) return mathWidget(source, false, tex, 'text');
+      }
       if (block && source.startsWith('\\begin{tabular}')) {
         const table = /^\\begin\{tabular\}\{(l+)\}\n([\s\S]*)\n\\end\{tabular\}$/.exec(source.replace(/\r\n?/g, '\n'));
         const rows = table && parseSpreadsheet(table[1], table[2]);
         if (rows) return protect(spreadsheetHtml(rows), true, source);
       }
-      const label = block ? 'Custom LaTeX environment' : 'Custom LaTeX command';
+      const label = kind === 'math' ? 'Custom LaTeX equation' : block ? 'Custom LaTeX environment' : 'Custom LaTeX command';
       const encoded = escapeHtml(JSON.stringify(source));
       return protect(`<span class="texure-custom-latex" contenteditable="false" data-texure-source="${encoded}"><textarea aria-label="${label}" spellcheck="false" rows="${source.split(/\r\n?|\n/).length}">${escapeHtml(source)}</textarea></span>`, false, source);
-    });
+    }, siunitx);
   }
 
   const MAX_INDENT_PX = 2000;
@@ -405,7 +422,7 @@ const convertLatexSegments = (input, protectedBlocks, reserved, nested = false) 
     leftskipInGlueAlign = glueAlign;
     let segments;
     try {
-      segments = convertLatexSegments(inner, protectedBlocks, reserved, true);
+      segments = convertLatexSegments(inner, protectedBlocks, reserved, siunitx, true);
     } finally {
       leftskipDepth -= 1;
       leftskipTotal = base;
@@ -455,13 +472,13 @@ const convertLatexSegments = (input, protectedBlocks, reserved, nested = false) 
       `\\begin{itemize}${i.replace(CHECKBOX_SCOPE_RE, (m) => (m === CHECKBOX_MARKER ? `\\item ${checkboxToken()}` : m))}\\end{itemize}`
     ))
     .replace(/\\\[([\s\S]*?)\\\]/g, (_, m) => {
-      return protectBlock(`<div class="math-block not-prose my-4 text-center cursor-pointer hover:bg-blue-50 transition-colors rounded py-2" contenteditable="false" data-latex="${encodeURIComponent(m)}">${renderMath(m, true)}</div>`);
+      return mathWidget(m, true);
     })
     .replace(/\$\$([\s\S]*?)\$\$/g, (_, m) => {
-      return protectBlock(`<div class="math-block not-prose my-4 text-center cursor-pointer hover:bg-blue-50 transition-colors rounded py-2" contenteditable="false" data-latex="${encodeURIComponent(m)}">${renderMath(m, true)}</div>`);
+      return mathWidget(m, true);
     })
     .replace(/(?<!\\)\$([^$]+?)\$/g, (_, m) => {
-      return protect(`<span class="math-inline not-prose px-1 cursor-pointer hover:bg-blue-50 transition-colors rounded" contenteditable="false" data-latex="${encodeURIComponent(m)}">${renderMath(m, false)}</span>`);
+      return mathWidget(m, false);
     })
     // Manual spacing / pagination
     .replace(/\\hspace\*?\{([^}]*)\}/g, (_, len) => {
@@ -757,13 +774,13 @@ export const splitLatexDocument = (source) => {
   };
 };
 
-const latexToHtml = (latex) => {
+const latexToHtml = (latex, siunitx) => {
   if (!latex) return "";
   const source = String(latex);
-  const { body } = splitLatexDocument(source);
+  const { preamble, body } = splitLatexDocument(source);
   // Text matching our placeholder spelling must never refer to another fragment in the document.
   const reserved = new Set(Array.from(body.matchAll(/__PROTECTED_BLOCK_(\d+)__/g), (m) => Number(m[1])));
-  return convertLatexSegments(body, [], reserved).map((seg) => seg.html).join('');
+  return convertLatexSegments(body, [], reserved, siunitx ?? siunitxPreviewMode(preamble, body)).map((seg) => seg.html).join('');
 };
 
 const htmlToLatex = (html) => {
@@ -949,6 +966,14 @@ const htmlToLatex = (html) => {
         return `\n\\begin{lstlisting}${opt}${shieldNewlines(`\n${code}\n`)}\\end{lstlisting}\n`;
       }
 
+      const delimiter = node.getAttribute('data-texure-math-delimiter');
+      if (['text', '$', '$$', '\\(', '\\['].includes(delimiter)) {
+        // The live math editor updates data-latex on input; an untouched field normalizes CRLF.
+        const body = shieldNewlines(decodeURIComponent(node.dataset.latex || ''));
+        if (delimiter === 'text') return body;
+        const close = delimiter === '\\(' ? '\\)' : delimiter === '\\[' ? '\\]' : delimiter;
+        return delimiter + body + close;
+      }
       if (node.classList.contains('math-block')) {
         const input = node.querySelector('textarea');
         const latex = input ? input.value : decodeURIComponent(node.getAttribute('data-latex') || "");

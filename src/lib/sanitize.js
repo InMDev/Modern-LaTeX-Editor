@@ -61,6 +61,7 @@ const GLOBAL_ATTRS = new Set([
   'style',
   'contenteditable',
   'data-latex',
+  'data-texure-math-delimiter',
   'data-texure-latex',
   'data-texure-source',
   'data-texure-code-lang',

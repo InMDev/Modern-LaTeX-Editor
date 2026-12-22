@@ -1,5 +1,6 @@
 import katex from 'katex';
-import { latexToHtml, numberFootnotes, readFootnote } from './latex';
+import { siunitxPreviewMode, siunitxMathTex } from './siunitx';
+import { latexToHtml, numberFootnotes, readFootnote, splitLatexDocument } from './latex';
 import { sanitizeEditorHtml } from './sanitize';
 import { getImageRecord } from './idb';
 
@@ -48,14 +49,17 @@ async function embedImage(img) {
   }
 }
 
-function exportEquation(widget) {
+function exportEquation(widget, siunitx) {
   const source = decodeURIComponent(widget.dataset.latex);
   const rendering = document.createElement('template');
   try {
-    rendering.innerHTML = katex.renderToString(source, {
+    const tex = siunitx === 'default' ? siunitxMathTex(source) ?? source : source;
+    rendering.innerHTML = katex.renderToString(tex, {
       displayMode: widget.classList.contains('math-block'), output: 'mathml', trust: false,
     });
-    widget.replaceWith(rendering.content.querySelector('math'));
+    const math = rendering.content.querySelector('math');
+    if (tex !== source) math.querySelector('annotation').textContent = source;
+    widget.replaceWith(math);
   } catch {
     const fallback = document.createElement('code');
     fallback.textContent = source;
@@ -63,9 +67,9 @@ function exportEquation(widget) {
   }
 }
 
-async function readingContent(source, result, notes) {
+async function readingContent(source, result, notes, siunitx) {
   const template = result.createElement('template');
-  template.innerHTML = sanitizeEditorHtml(latexToHtml(source.toWellFormed()));
+  template.innerHTML = sanitizeEditorHtml(latexToHtml(source.toWellFormed(), siunitx));
   const content = template.content;
   for (const widget of content.querySelectorAll('.texure-codeblock')) {
     const pre = result.createElement('pre');
@@ -96,7 +100,7 @@ async function readingContent(source, result, notes) {
       marker.replaceWith(code);
     }
   }
-  for (const widget of content.querySelectorAll('.math-inline, .math-block')) exportEquation(widget);
+  for (const widget of content.querySelectorAll('.math-inline, .math-block')) exportEquation(widget, siunitx);
   for (const widget of content.querySelectorAll('[data-texure-latex]')) {
     if (widget.dataset.texureLatex === '\\newpage') widget.replaceWith(result.createElement('hr'));
     else if (!widget.textContent.trim()) widget.remove();
@@ -136,7 +140,9 @@ export async function accessibleHtml(source, title) {
   result.head.append(style);
 
   const notes = [];
-  const content = await readingContent(source, result, notes);
+  const { preamble, body } = splitLatexDocument(source);
+  const siunitx = siunitxPreviewMode(preamble, body);
+  const content = await readingContent(source, result, notes, siunitx);
   const main = result.createElement('main');
   main.id = 'document';
   main.append(content);
@@ -185,7 +191,7 @@ export async function accessibleHtml(source, title) {
       const sup = result.createElement('sup');
       sup.append(reference);
       position.replaceWith(sup);
-      item.append(note.raw ? await readingContent(note.text, result, null) : note.text);
+      item.append(note.raw ? await readingContent(note.text, result, null, siunitx) : note.text);
       const back = result.createElement('a');
       back.setAttribute('href', '#' + reference.id);
       back.setAttribute('role', 'doc-backlink');
