@@ -577,6 +577,11 @@ function Editor({ initialWorkspace }) {
       target.defaultValue = target.value.startsWith('\n') ? '\n' + target.value : target.value;
       target.rows = target.value.split('\n').length;
     }
+    if (target?.matches?.('.texure-custom-latex textarea')) {
+      target.parentElement.setAttribute('data-texure-source', JSON.stringify(target.value));
+      target.defaultValue = target.value;
+      target.rows = target.value.split('\n').length;
+    }
     const codeBlock = target?.closest?.('.texure-codeblock');
     if (codeBlock && target.matches('textarea')) {
       target.rows = target.value.split('\n').length;
@@ -586,7 +591,7 @@ function Editor({ initialWorkspace }) {
     }
     const currentHtml = visualEditorRef.current.innerHTML;
     const isEditingMath = !!visualEditorRef.current.querySelector('.math-inline input, .math-block textarea');
-    const hasLiteralField = !!visualEditorRef.current.querySelector(LITERAL_TEXT_FIELDS);
+    const hasLiteralField = !!visualEditorRef.current.querySelector(LITERAL_TEXT_FIELDS) || target?.matches?.('.texure-custom-latex textarea');
     const maybeClean = maybeSanitizeEditorHtml(currentHtml);
     // Avoid clobbering dynamically-attached listeners (math input, confirm button, live preview)
     // by rewriting innerHTML while a math element is being edited.

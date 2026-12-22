@@ -123,7 +123,7 @@ Inline $a^2+b^2$.
 
 test('built Pages artifact compiles and exports with the in-browser BusyTeX compiler', async ({ page, baseURL }, testInfo) => {
   const log = network.get(page);
-  const source = page.locator('textarea[spellcheck="false"]');
+  const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });
   const fileMenu = page.getByRole('button', { name: 'File menu' });
   const logDialogTitle = page.getByText('LaTeX Compiler Log', { exact: true });
   const logDialog = page.getByRole('dialog', { name: 'LaTeX Compiler Log' });

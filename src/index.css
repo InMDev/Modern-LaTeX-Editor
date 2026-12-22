@@ -263,3 +263,16 @@
   font: inherit;
   color: inherit;
 }
+
+.latex-render-visual-editor .texure-custom-latex textarea {
+  field-sizing: content;
+  max-width: 100%;
+  min-width: 4ch;
+  padding: 0.05em 0.3em;
+  border: 1px solid #94a3b8;
+  border-radius: 0.2em;
+  background: #f8fafc;
+  color: #334155;
+  font: 0.88em/1.4 monospace;
+  vertical-align: middle;
+}

@@ -37,7 +37,7 @@ test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
   await expect(page).toHaveTitle('Modern LaTex');
   await expect(page.getByRole('button', { name: 'File menu' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Split', exact: true })).toBeVisible();
-  await expect(page.locator('textarea[spellcheck="false"]')).toHaveValue(/Rich Text and Math Demo/);
+  await expect(page.getByRole('textbox', { name: 'LaTeX source', exact: true })).toHaveValue(/Rich Text and Math Demo/);
   await expect(page.locator('.latex-render-visual-editor[contenteditable="true"]')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('before.png'), fullPage: true });
   testInfo.annotations.push({ type: 'network', description: 'Only the owned Vite origin is allowed; CDN and compiler requests are blocked.' });
@@ -50,7 +50,7 @@ test.afterEach(async ({ page }, testInfo) => {
 });
 
 test('source and visual edits stay synchronized across views', async ({ page }, testInfo) => {
-  const source = page.locator('textarea[spellcheck="false"]');
+  const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });
   const visual = page.locator('.latex-render-visual-editor[contenteditable="true"]');
 
   await test.step('Edit source and observe the visual document', async () => {
@@ -268,7 +268,7 @@ test('source syntax colors match the textarea for generated documents', async ({
 });
 
 test('Save downloads the edited source', async ({ page }, testInfo) => {
-  const source = page.locator('textarea[spellcheck="false"]');
+  const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });
   await source.fill(documentText);
   await page.getByRole('button', { name: 'File menu' }).click();
   await expect(page.getByRole('menuitem', { name: /^Save\b/ })).toBeVisible();
@@ -302,7 +302,7 @@ test('compiler settings persist after reload', async ({ page }, testInfo) => {
 });
 
 test('insert inline code from the ribbon', async ({ page }, testInfo) => {
-  const source = page.locator('textarea[spellcheck="false"]');
+  const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });
   const visual = page.locator('.latex-render-visual-editor[contenteditable="true"]');
   await source.fill(documentText);
   await expect(visual).toContainText('Original content.');
