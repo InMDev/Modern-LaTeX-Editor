@@ -40,6 +40,12 @@ The editor recognizes ordinary LaTeX control words with braced or optional argum
 
 Type `/` at the start of a visual paragraph, then choose Equation, Code block, or Page break. Type to filter, use the arrow keys and Enter to insert, or press Escape to keep the typed text.
 
+## Find, replace and navigate
+
+Open **Find and outline** with the magnifying glass or Ctrl+F (Cmd+F on macOS). Matches appear in the source as you type. Choose **Regular expression** to use JavaScript patterns and capture substitutions such as `$1` in replacements. **Previous** and **Next** select a match. **Replace all** makes one undoable edit.
+
+Select a heading to jump to its source, or use its arrow to collapse the headings below it. **Labels and references** lists individual keys. Right-click a key in the source, or press Shift+F10 at the key, to jump between a label and its references or a citation and a `\bibitem` in the current document.
+
 ## Documents and recovery
 
 Click the document name to rename it. Enter confirms the name and Escape cancels. Renaming an opened file changes the name for downloads; it does not rename the original file on your computer. Once renamed, Save downloads a `.tex` copy instead of overwriting the original. PDF downloads use the same name.

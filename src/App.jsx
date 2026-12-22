@@ -9,7 +9,7 @@ import { formatListSelection, rangeSelectsBlockContent } from './lib/formatList'
 import { codeBlockToDelete, moveAcrossCodeBlock } from './lib/codeBlockEditing';
 import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
 import {
-  Code, Download, NotebookPen, Image as ImageIcon, Minus, X, FileUp, Save, ImagePlus, RotateCw, Settings, History
+  Code, Download, NotebookPen, Image as ImageIcon, Minus, X, FileUp, Save, ImagePlus, RotateCw, Settings, History, Search
 } from 'lucide-react';
 import FootnoteDialog from './features/documents/FootnoteDialog';
 import RibbonToolbar from './features/Toolbar/RibbonToolbar';
@@ -86,6 +86,20 @@ function Editor({ initialWorkspace }) {
   const [latexCode, setLatexCode] = useState(draft?.source ?? DEFAULT_LATEX);
   const [htmlContent, setHtmlContent] = useState("");
   const [activeTab, setActiveTab] = useState('both'); 
+  const [sourceToolsOpen, setSourceToolsOpen] = useState(false);
+  const [selectionRequest, setSelectionRequest] = useState(null);
+  const sourceToolsTrigger = useRef(null);
+  function showSource() {
+    setActiveTab(current => current === 'both' ? current : 'latex');
+  }
+  function navigateToSource({ start, end = start }) {
+    showSource();
+    setSelectionRequest({ start, end });
+  }
+  function closeSourceTools() {
+    setSourceToolsOpen(false);
+    sourceToolsTrigger.current?.focus();
+  }
   const [splitPreviewMode, setSplitPreviewMode] = useState('visual'); // visual | pdf
   const [splitPct, setSplitPct] = useState(() => {
     try {
@@ -168,6 +182,7 @@ function Editor({ initialWorkspace }) {
   const pdfDebounceRef = useRef(null);
 
   const applyDocument = (doc) => {
+    setSelectionRequest(null);
     lastSource.current = null;
     savedSelectionRef.current = null;
     setRenaming(false);
@@ -2917,7 +2932,14 @@ function Editor({ initialWorkspace }) {
       onRestore={(version) => runDocumentAction(async () => {
         if (await documents.restore(version, applyDocument)) setHistoryOpen(false);
       })} />}
-    <div className="flex flex-col h-screen bg-slate-50 font-sans text-slate-800">
+    <div className="flex flex-col h-screen bg-slate-50 font-sans text-slate-800" onKeyDown={event => {
+      if (!documentBusy && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        showSource();
+        setSourceToolsOpen(true);
+        document.getElementById('source-find-query')?.focus();
+      }
+    }}>
       {/* Header */}
       <header className="z-20 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 shadow-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:px-6">
         <div className="flex items-center gap-3 min-w-0">
@@ -3043,6 +3065,15 @@ function Editor({ initialWorkspace }) {
         </div>
 
         <div className="col-start-2 row-start-1 flex items-center gap-2 justify-self-end sm:col-start-3">
+        <button ref={sourceToolsTrigger} type="button" aria-label="Find and outline" title="Find and outline"
+          disabled={documentBusy} aria-expanded={sourceToolsOpen && (activeTab === 'latex' || activeTab === 'both')}
+          onClick={() => {
+            if (sourceToolsOpen && (activeTab === 'latex' || activeTab === 'both')) closeSourceTools();
+            else { showSource(); setSourceToolsOpen(true); }
+          }}
+          className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 aria-expanded:bg-blue-50">
+          <Search size={19} aria-hidden="true" />
+        </button>
         {SHOW_STATUS_BUTTON && (
           <button
             onClick={showCompileLog}
@@ -3084,7 +3115,7 @@ function Editor({ initialWorkspace }) {
         {/* LEFT: LaTeX */}
         {(activeTab === 'latex' || activeTab === 'both') && (
           <div
-            className={`flex flex-col border-r border-slate-200 bg-slate-900 ${activeTab === 'both' ? 'flex-shrink-0 min-w-0' : 'w-full'}`}
+            className={`source-pane flex flex-col border-r border-slate-200 bg-slate-900 ${activeTab === 'both' ? 'flex-shrink-0 min-w-0' : 'w-full'}`}
             style={activeTab === 'both' ? { flexBasis: `${splitPct}%` } : undefined}
           >
             <div className="flex items-center justify-between px-4 py-1.5 bg-slate-800 border-b border-slate-700 text-slate-400 text-[10px] uppercase tracking-wider font-semibold">
@@ -3092,15 +3123,19 @@ function Editor({ initialWorkspace }) {
             </div>
             <LatexSourceEditor
               value={latexCode}
-              onChange={(e) => {
+              toolsOpen={sourceToolsOpen}
+              onCloseTools={closeSourceTools}
+              navigate={navigateToSource}
+              selectionRequest={selectionRequest}
+              onNavigated={() => setSelectionRequest(null)}
+              onChange={(source, inputType) => {
                 lastSource.current = 'latex'; // Mark source
                 const fence = sourceFenceRef.current;
-                const inputType = e.nativeEvent?.inputType;
                 if (inputType === 'historyUndo') fence.redoable += 1;
                 else if (inputType === 'historyRedo') fence.redoable = Math.max(0, fence.redoable - 1);
                 else fence.redoable = 0;
-                fence.userValue = e.target.value;
-                setLatexCode(e.target.value);
+                fence.userValue = source;
+                setLatexCode(source);
               }}
             />
           </div>

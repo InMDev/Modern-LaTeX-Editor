@@ -1,41 +1,206 @@
-import React, { useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { documentOutline } from '../../lib/customLatex';
 import { highlightLatex } from './highlightLatex';
+import { relatedLinks } from './outlineNavigation';
+import { sourceOffsets } from './sourceOffsets';
+import { useSourceSearch } from './useSourceSearch';
+import SourceNavigator from './SourceNavigator';
+import SourceLinkMenu from './SourceLinkMenu';
 import './sourceEditor.css';
 
-export default function LatexSourceEditor({ value, onChange }) {
+function paintMatches(tokens, matches, active, offsets) {
+  if (!matches.length) return tokens.map(({ type, text }, index) => type === 'text' ? text :
+    <span key={index} className={'source-token--' + type}>{text}</span>);
+  let cursor = 0;
+  let index = 0;
+  const nodes = [];
+  function mark(text, key) {
+    return <mark key={key} className={index === active ? 'source-match--current' : undefined}>{text}</mark>;
+  }
+  for (const token of tokens) {
+    const end = cursor + token.text.length;
+    const pieces = [];
+    let from = cursor;
+    while (index < matches.length) {
+      const start = offsets.toDisplay(matches[index].start);
+      const stop = offsets.toDisplay(matches[index].end);
+      if (start >= end) break;
+      if (start > from) pieces.push(token.text.slice(from - cursor, start - cursor));
+      const to = Math.min(stop, end);
+      pieces.push(mark(token.text.slice(Math.max(from, start) - cursor, to - cursor), index));
+      from = to;
+      if (stop > end) break;
+      index++;
+    }
+    pieces.push(token.text.slice(from - cursor));
+    nodes.push(<span key={nodes.length} className={token.type === 'text' ? undefined : 'source-token--' + token.type}>{pieces}</span>);
+    cursor = end;
+  }
+  while (index < matches.length) { nodes.push(mark('', nodes.length)); index++; }
+  return nodes;
+}
+
+function mirrorRangeAt(mirror, offset) {
+  const walker = document.createTreeWalker(mirror, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walker.nextNode());) {
+    if (offset <= node.length) {
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.collapse(true);
+      return range;
+    }
+    offset -= node.length;
+  }
+}
+
+// Hit-test the identical syntax layer. Browsers don't expose text nodes inside a textarea.
+function offsetAtPoint(input, mirror, x, y) {
+  input.style.pointerEvents = 'none';
+  mirror.style.pointerEvents = 'auto';
+  mirror.style.userSelect = 'text';
+  mirror.style.display = 'block';
+  try {
+    const caret = document.caretPositionFromPoint?.(x, y);
+    const range = document.createRange();
+    if (caret) range.setEnd(caret.offsetNode, caret.offset);
+    else {
+      const hit = document.caretRangeFromPoint?.(x, y);
+      if (!hit) return null;
+      range.setEnd(hit.startContainer, hit.startOffset);
+    }
+    if (!mirror.contains(range.endContainer)) return null;
+    range.setStart(mirror, 0);
+    return Math.min(input.value.length, range.toString().length);
+  } finally {
+    input.style.pointerEvents = '';
+    mirror.style.pointerEvents = '';
+    mirror.style.userSelect = '';
+    mirror.style.display = '';
+  }
+}
+
+export default function LatexSourceEditor({ value, onChange, toolsOpen, onCloseTools, navigate, selectionRequest, onNavigated }) {
   const inputRef = useRef(null);
   const highlightRef = useRef(null);
-  // The native textarea displays every line ending as LF. Match that layout
-  // without changing the stored contents of a file the user just opened.
+  const pendingValue = useRef(null);
+  const navigationScroll = useRef(null);
+  const [query, setQuery] = useState('');
+  const [regex, setRegex] = useState(false);
+  const [activeStart, setActiveStart] = useState(null);
+  const [position, setPosition] = useState(0);
+  const [menu, setMenu] = useState(null);
+  const offsets = useMemo(() => sourceOffsets(value), [value]);
   const displayValue = useMemo(() => value.replace(/\r\n?/g, '\n'), [value]);
   const tokens = useMemo(() => highlightLatex(displayValue), [displayValue]);
+  const outline = useMemo(() => toolsOpen ? documentOutline(value) : null, [toolsOpen, value]);
+  const { matches, error, pending, replace } = useSourceSearch(value, toolsOpen ? query : '', regex, applyReplacement);
+  const next = activeStart === null ? -1 : matches.findIndex(match => match.start >= activeStart);
+  const active = activeStart !== null && next < 0 && matches.length ? 0 : next;
+  const painted = useMemo(() => paintMatches(tokens, matches, active, offsets), [tokens, matches, active, offsets]);
 
   function syncScroll() {
     highlightRef.current.scrollTop = inputRef.current.scrollTop;
     highlightRef.current.scrollLeft = inputRef.current.scrollLeft;
   }
 
-  // A document replacement can clamp the textarea's scroll position.
+  function selectSource(start, end) {
+    const input = inputRef.current;
+    const mirror = highlightRef.current;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(offsets.toDisplay(start), offsets.toDisplay(end));
+    syncScroll();
+    const rect = mirrorRangeAt(mirror, input.selectionStart)?.getBoundingClientRect();
+    const pane = input.getBoundingClientRect();
+    if (rect?.height && (rect.top < pane.top || rect.bottom > pane.bottom)) {
+      input.scrollTop += rect.top - pane.top - pane.height / 3;
+    }
+    syncScroll();
+    navigationScroll.current = input.scrollTop;
+    setPosition(start);
+  }
+
   useLayoutEffect(syncScroll, [value]);
+  useLayoutEffect(() => {
+    if (toolsOpen) setPosition(offsets.toSource(inputRef.current.selectionStart));
+  }, [toolsOpen]);
+  useLayoutEffect(() => {
+    if (!selectionRequest) return;
+    selectSource(selectionRequest.start, selectionRequest.end ?? selectionRequest.start);
+    onNavigated();
+  }, [selectionRequest]);
+
+  function applyReplacement(updated, match) {
+    const end = match ? match.end + updated.length - value.length : updated.length;
+    setActiveStart(match ? end + Number(match.start === end) : null);
+    if (updated === value) return;
+    const start = match?.start ?? 0;
+    selectSource(start, match?.end ?? value.length);
+    const text = updated.slice(start, end);
+    // A single native edit gives Replace all one undo step in the source editor.
+    pendingValue.current = updated;
+    try {
+      document.execCommand(text ? 'insertText' : 'delete', false, text.replace(/\r\n?/g, '\n'));
+    } finally {
+      if (pendingValue.current !== null) onChange(updated);
+      pendingValue.current = null;
+    }
+  }
+
+  function move(step) {
+    if (!matches.length) return;
+    const index = active < 0 ? (step > 0 ? 0 : matches.length - 1) : (active + step + matches.length) % matches.length;
+    setActiveStart(matches[index].start);
+    navigate(matches[index]);
+  }
+
+  function contextMenu(event, keyboard) {
+    const input = inputRef.current;
+    const mirror = highlightRef.current;
+    const bounds = input.getBoundingClientRect();
+    const offset = keyboard ? input.selectionStart : offsetAtPoint(input, mirror, event.clientX, event.clientY);
+    if (offset === null) return;
+    const targets = relatedLinks((outline || documentOutline(value)).links, offsets.toSource(offset));
+    if (!targets.length) return;
+    event.preventDefault();
+    const caret = keyboard && mirrorRangeAt(mirror, offset)?.getBoundingClientRect();
+    setMenu({ source: value, targets, x: keyboard ? caret?.left || bounds.left : event.clientX,
+      y: keyboard ? caret?.bottom || bounds.top : event.clientY });
+  }
 
   return (
-    <div className="source-editor">
-      <pre ref={highlightRef} className="source-editor__highlight" aria-hidden="true" tabIndex={-1}>
-        {tokens.map(({ type, text }, index) => (
-          type === 'text' ? text : <span key={index} className={`source-token--${type}`}>{text}</span>
-        ))}
-        {/* Keep the final blank line measurable, matching the native textarea. */}
-        {displayValue.endsWith('\n') ? '\u200b' : null}
-      </pre>
-      <textarea
-        ref={inputRef}
-        className="source-editor__input"
-        aria-label="LaTeX source"
-        value={value}
-        onChange={onChange}
-        onScroll={syncScroll}
-        spellCheck="false"
-      />
+    <div className="source-workspace">
+      {toolsOpen && <SourceNavigator outline={outline} position={position} navigate={navigate} onClose={onCloseTools}
+        search={{ query, setQuery: text => { setQuery(text); setActiveStart(null); },
+          regex, setRegex: enabled => { setRegex(enabled); setActiveStart(null); }, matches, active, error, pending, move, replace }} />}
+      <div className={'source-editor' + (matches.length ? ' source-editor--matching' : '')}>
+        <pre ref={highlightRef} className="source-editor__highlight" aria-hidden="true" tabIndex={-1}>
+          {painted}
+          {displayValue.endsWith('\n') ? '\u200b' : null}
+        </pre>
+        <textarea ref={inputRef} className="source-editor__input" aria-label="LaTeX source" value={displayValue} spellCheck="false"
+          onChange={event => {
+            onChange(pendingValue.current ?? event.target.value, event.nativeEvent?.inputType);
+            pendingValue.current = null;
+          }}
+          onSelect={event => { if (toolsOpen) setPosition(offsets.toSource(event.target.selectionStart)); }}
+          onScroll={() => {
+            syncScroll();
+            const input = inputRef.current;
+            if (toolsOpen && navigationScroll.current !== input.scrollTop) {
+              const rect = input.getBoundingClientRect();
+              const offset = offsetAtPoint(input, highlightRef.current, rect.left + 17, rect.top + 17);
+              if (offset !== null) setPosition(offsets.toSource(offset));
+            }
+            navigationScroll.current = null;
+          }}
+          onKeyDown={event => {
+            if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) contextMenu(event, true);
+          }}
+          onContextMenu={event => contextMenu(event, event.button !== 2)}
+        />
+        {menu && menu.source === value && <SourceLinkMenu menu={menu} source={value} navigate={navigate}
+          onClose={focus => { setMenu(null); if (focus) inputRef.current.focus(); }} />}
+      </div>
     </div>
   );
 }

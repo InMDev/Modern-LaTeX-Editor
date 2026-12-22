@@ -197,3 +197,50 @@ export function mapCustomLatex(source, prose, custom) {
   }
   return output + prose(source.slice(offset));
 }
+
+const headingLevels = ['part', 'chapter', 'section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph'];
+const linkKinds = new Map([
+  ['label', 'label'], ['ref', 'reference'], ['pageref', 'reference'], ['eqref', 'reference'], ['autoref', 'reference'],
+  ['cite', 'citation'], ['citep', 'citation'], ['citet', 'citation'], ['bibitem', 'bibliography'],
+]);
+
+export function documentOutline(source) {
+  const pairs = new Map();
+  const stack = [];
+  const commands = [];
+  const tokens = new RegExp(syntax);
+  // Pair delimiters once, even in a draft with many unfinished commands.
+  for (let token; (token = tokens.exec(source));) {
+    const [raw, boundary, environment, , , command] = token;
+    if (boundary === 'begin' && literalEnvironments.has(environment)) {
+      tokens.lastIndex = literalEnd(source, tokens.lastIndex, environment);
+    } else if (command && (headingLevels.includes(command) || linkKinds.has(command))) {
+      commands.push({ command, start: token.index, after: tokens.lastIndex });
+    } else if (raw === '{' || raw === '[') {
+      stack.push(token.index);
+    } else if (raw === '}' || raw === ']') {
+      if (raw === '}') while (source[stack.at(-1)] === '[') stack.pop();
+      if (source[stack.at(-1)] === (raw === '}' ? '{' : '[')) pairs.set(stack.pop(), token.index);
+    }
+  }
+  const headings = [];
+  const links = [];
+  for (const { command, start, after } of commands) {
+    let open = nextArgument(source, after);
+    while (source[open] === '[' && pairs.has(open)) open = nextArgument(source, pairs.get(open) + 1);
+    if (source[open] !== '{' || !pairs.has(open)) continue;
+    const end = pairs.get(open) + 1;
+    const argument = source.slice(open + 1, end - 1);
+    const level = headingLevels.indexOf(command);
+    if (level >= 0) {
+      headings.push({ start, end, level, name: argument.trim() || '(Untitled)' });
+    } else {
+      for (const key of argument.matchAll(/[^,\s][^,]*/g)) {
+        const name = key[0].trimEnd();
+        const keyStart = open + 1 + key.index;
+        links.push({ start, end, name, keyStart, keyEnd: keyStart + name.length, kind: linkKinds.get(command), command });
+      }
+    }
+  }
+  return { headings, links };
+}
