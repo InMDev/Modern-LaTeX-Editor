@@ -112,16 +112,22 @@ function environmentEnd(source, from, environment) {
   return source.length;
 }
 
-// Ordinary LaTeX control words with braced/optional arguments and named environments.
-// An unfinished group/environment remains a single editable source region up to the end of the body.
-export function* customLatexRanges(source) {
+export const isColumnCount = (value) => /^(?:[2-9]|1[0-9]|20)$/.test(value);
+const columnHeader = /\s*\{[ \t]*([0-9]+)[ \t]*\}/y;
+
+// Ordinary control words with arguments and named environments. Only column regions
+// need comment ranges, to keep commented delimiters and their line endings literal.
+function* scanRanges(source, columnSyntax, includeMath) {
   const tokens = new RegExp(syntax);
   let mathClose = '';
   let mathStart = 0;
   for (let tag; (tag = tokens.exec(source));) {
     const [raw, boundary, environment, verbDelimiter, , command, star] = tag;
     if (mathClose) {
-      if (raw === mathClose) mathClose = '';
+      if (raw === mathClose) {
+        if (includeMath) yield [mathStart, tokens.lastIndex, raw !== '$', 'math'];
+        mathClose = '';
+      }
       continue;
     }
     if (raw === '$' || raw === '$$' || raw === '\\[') {
@@ -130,16 +136,40 @@ export function* customLatexRanges(source) {
       continue;
     }
     if (raw === '\\(') {
-      // This delimiter is valid TeX, but the visual math renderer only supports dollar/\\[ delimiters.
+      let closed = false;
       for (let token; (token = tokens.exec(source));) {
-        if (token[0] === '\\)') break;
+        if (token[0] === '\\)') { closed = true; break; }
       }
       tokens.lastIndex ||= source.length;
-      yield [tag.index, tokens.lastIndex, false];
+      if (closed && includeMath) yield [tag.index, tokens.lastIndex, false, 'math'];
+      else yield [tag.index, tokens.lastIndex, false];
+      continue;
+    }
+    if (columnSyntax && raw.startsWith('%')) {
+      if (source[tokens.lastIndex] === '\r') tokens.lastIndex++;
+      if (source[tokens.lastIndex] === '\n') tokens.lastIndex++;
+      yield [tag.index, tokens.lastIndex, false, 'comment'];
       continue;
     }
     if (environment) {
       const standard = raw === `\\${boundary}{${environment}}`;
+      if (columnSyntax && environment === 'document' && boundary === 'end' && standard) {
+        yield [tag.index, tokens.lastIndex, true, 'document-end'];
+        continue;
+      }
+      if (environment === 'multicols') {
+        let count;
+        if (standard && boundary === 'begin') {
+          columnHeader.lastIndex = tokens.lastIndex;
+          const header = columnHeader.exec(source);
+          if (header && isColumnCount(header[1]) && source[nextArgument(source, columnHeader.lastIndex)] !== '[') {
+            tokens.lastIndex = columnHeader.lastIndex;
+            count = header[1];
+          }
+        }
+        yield [tag.index, tokens.lastIndex, true, boundary, count];
+        continue;
+      }
       if ((standard && visualEnvironments.has(environment)) || environment === 'document') continue;
       if (boundary === 'begin') {
         tokens.lastIndex = literalEnvironments.has(environment)
@@ -188,12 +218,109 @@ export function* customLatexRanges(source) {
   if (mathClose) yield [mathStart, source.length, false];
 }
 
-export function mapCustomLatex(source, prose, custom) {
+// Match column delimiters only after the scanner has isolated commands, literal examples and comments.
+export function* customLatexRanges(source, includeMath = false) {
+  if (!source.includes('multicols')) { yield* scanRanges(source, false, includeMath); return; }
+  const ranges = [...scanRanges(source, true, includeMath)];
+  const open = [];
+  const pairs = new Map();
+  for (const [i, range] of ranges.entries()) {
+    if (range[3] === 'begin') open.push(i);
+    if (range[3] === 'end' && open.length) pairs.set(open.pop(), i);
+    // An unfinished column section cannot consume the document's own closing delimiter.
+    if (range[3] === 'document-end') while (open.length) pairs.set(open.pop(), i);
+  }
+  let depth = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    const [from, to, block, kind, count] = ranges[i];
+    if (kind === 'document-end') continue;
+    if (kind === 'begin') {
+      const close = pairs.get(i);
+      const ending = ranges[close];
+      if (!count || !ending || source.slice(ending[0], ending[1]) !== '\\end{multicols}') {
+        const limit = ending?.[3] === 'document-end' ? ending[0] : ending?.[1] ?? source.length;
+        yield [from, limit, true];
+        i = close ?? ranges.length;
+        continue;
+      }
+      depth++;
+      yield [from, to, true, 'columns-open', count];
+    } else if (kind === 'end') {
+      if (depth) { depth--; yield [from, to, true, 'columns-close']; }
+      else yield [from, to, true];
+    } else if (kind === 'comment') {
+      if (depth) yield [from, to, false];
+    } else if (depth && !block && source.slice(from, to) === '\\columnbreak') {
+      yield [from, to, true, 'column-break'];
+    } else {
+      yield ranges[i];
+    }
+  }
+}
+
+export function mapCustomLatex(source, prose, custom, { includeMath = false, renderColumns } = {}) {
   let output = '';
   let offset = 0;
-  for (const [start, end, block, kind] of customLatexRanges(source)) {
-    output += prose(source.slice(offset, start)) + custom(source.slice(start, end), block, kind);
+  const columns = [];
+  for (const [start, end, block, kind, count] of customLatexRanges(source, includeMath)) {
+    output += prose(source.slice(offset, start));
+    if (renderColumns && kind === 'columns-open') {
+      columns.push({ before: output, count, start });
+      output = '';
+    } else if (renderColumns && kind === 'columns-close') {
+      const section = columns.pop();
+      output = section.before + renderColumns(output, section.count, source.slice(section.start, end));
+    } else {
+      output += custom(source.slice(start, end), block, kind);
+    }
     offset = end;
   }
   return output + prose(source.slice(offset));
+}
+
+const headingLevels = ['part', 'chapter', 'section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph'];
+const linkKinds = new Map([
+  ['label', 'label'], ['ref', 'reference'], ['pageref', 'reference'], ['eqref', 'reference'], ['autoref', 'reference'],
+  ['cite', 'citation'], ['citep', 'citation'], ['citet', 'citation'], ['bibitem', 'bibliography'],
+]);
+
+export function documentOutline(source) {
+  const pairs = new Map();
+  const stack = [];
+  const commands = [];
+  const tokens = new RegExp(syntax);
+  // Pair delimiters once, even in a draft with many unfinished commands.
+  for (let token; (token = tokens.exec(source));) {
+    const [raw, boundary, environment, , , command] = token;
+    if (boundary === 'begin' && literalEnvironments.has(environment)) {
+      tokens.lastIndex = literalEnd(source, tokens.lastIndex, environment);
+    } else if (command && (headingLevels.includes(command) || linkKinds.has(command))) {
+      commands.push({ command, start: token.index, after: tokens.lastIndex });
+    } else if (raw === '{' || raw === '[') {
+      stack.push(token.index);
+    } else if (raw === '}' || raw === ']') {
+      if (raw === '}') while (source[stack.at(-1)] === '[') stack.pop();
+      if (source[stack.at(-1)] === (raw === '}' ? '{' : '[')) pairs.set(stack.pop(), token.index);
+    }
+  }
+  const headings = [];
+  const links = [];
+  for (const { command, start, after } of commands) {
+    let open = nextArgument(source, after);
+    while (source[open] === '[' && pairs.has(open)) open = nextArgument(source, pairs.get(open) + 1);
+    if (source[open] !== '{' || !pairs.has(open)) continue;
+    const end = pairs.get(open) + 1;
+    const argument = source.slice(open + 1, end - 1);
+    const level = headingLevels.indexOf(command);
+    if (level >= 0) {
+      headings.push({ start, end, level, name: argument.trim() || '(Untitled)' });
+    } else {
+      for (const key of argument.matchAll(/[^,\s][^,]*/g)) {
+        const name = key[0].trimEnd();
+        const keyStart = open + 1 + key.index;
+        links.push({ start, end, name, keyStart, keyEnd: keyStart + name.length, kind: linkKinds.get(command), command });
+      }
+    }
+  }
+  return { headings, links };
 }

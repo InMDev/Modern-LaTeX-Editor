@@ -26,6 +26,12 @@ npm run build
 npm run preview
 ```
 
+## Adjust page layout
+
+Drag the left or right handle on the visual ruler to change that margin. With a handle focused, use the arrow keys for 0.05-inch steps or Page Up and Page Down for half-inch steps. Open **Page layout** above the ruler to enter any of the four margins in inches or choose line spacing. Changes appear immediately in the visual page and source. Visual Undo restores a whole drag in one step.
+
+Texure reads standard one-sided, one-column `article` and `report` layouts on letter, legal, and A4 paper, literal `geometry` margins, and numeric `\linespread` declarations. PDF export uses those native LaTeX settings. Use Source for templates with custom page geometry, per-page margins, or conditional layout commands.
+
 ## Paste a spreadsheet table
 
 Copy a rectangular range from a spreadsheet and paste it into the visual editor. Texure imports the displayed cell text and writes a standard LaTeX `tabular`. Tab and Shift+Tab move between cells. At either edge they return to the document. Rectangular tab-separated text works too. A single column needs spreadsheet HTML to distinguish it from ordinary multiline prose. The imported grid stores literal values, including percent signs, ampersands, and multiline cells.
@@ -40,6 +46,12 @@ The editor recognizes ordinary LaTeX control words with braced or optional argum
 
 Type `/` at the start of a visual paragraph, then choose Equation, Code block, or Page break. Type to filter, use the arrow keys and Enter to insert, or press Escape to keep the typed text.
 
+## Find, replace and navigate
+
+Open **Find and outline** with the magnifying glass or Ctrl+F (Cmd+F on macOS). Matches appear in the source as you type. Choose **Regular expression** to use JavaScript patterns and capture substitutions such as `$1` in replacements. **Previous** and **Next** select a match. **Replace all** makes one undoable edit.
+
+Select a heading to jump to its source, or use its arrow to collapse the headings below it. **Labels and references** lists individual keys. Right-click a key in the source, or press Shift+F10 at the key, to jump between a label and its references or a citation and a `\bibitem` in the current document.
+
 ## Documents and recovery
 
 Click the document name to rename it. Enter confirms the name and Escape cancels. Renaming an opened file changes the name for downloads; it does not rename the original file on your computer. Once renamed, Save downloads a `.tex` copy instead of overwriting the original. PDF downloads use the same name.
@@ -48,9 +60,32 @@ Autosave keeps the current source in this browser, separately for each site and 
 
 Browser storage can be cleared, denied, or evicted, so download important work as a backup. The last edit may not survive a sudden close before autosave completes. If two tabs edit the same local workspace, a stale tab warns instead of overwriting a newer draft; download its copy before reloading.
 
+## Set text in columns
+
+In Source or Split view, put `\usepackage{multicol}` in the preamble and wrap the paragraphs you want to lay out in columns. To apply the layout to the whole body, place the environment immediately inside `\begin{document}` and `\end{document}`.
+
+```tex
+\begin{multicols}{2}
+First column text, with \textbf{editable emphasis}.
+
+\columnbreak
+Second column text.
+\end{multicols}
+```
+
+Change `2` to a number from 2 to 20. Text flows down each column before continuing in the next. Use a plain `\columnbreak` for a forced break. The visual editor and standalone HTML balance the text continuously and show one column on screens up to 640 CSS pixels wide. PDF export uses native LaTeX column widths, breaks, and pagination. The editor and PDF exporter can supply the package for this simple environment if the preamble omits it.
+
+Editable tables and inline images stay in the column flow. Wide tables and display equations scroll within the browser column. For full-width material, end the environment, place the material, and start another environment. Native `multicol` restricts ordinary figure and table floats inside columns. Floating environments, `multicols*`, optional environment headings or spacing, priority arguments on `\columnbreak`, and computed counts remain editable as LaTeX source. PDF export uses the authored options. [Overleaf’s multiple columns guide](https://www.overleaf.com/learn/latex/Multiple_columns) · [multicol manual](https://mirrors.ctan.org/macros/latex/required/tools/multicol.pdf)
+
 ## Visual footnotes
 
 Select a phrase or place the caret in the visual editor, then choose **Insert → Footnote**. The marker follows the selection. Click the numbered marker, or focus it and press Enter, to edit the note. Moving the paragraph carries the note with it. In ordinary article text, automatic markers follow their document order and a numeric optional argument keeps its explicit number. Notes with LaTeX formatting open as source, and PDF export uses the native LaTeX footnote.
+
+## Scientific quantities with siunitx
+
+Add `\usepackage{siunitx}` to the preamble. The visual editor renders `\SI{5}{\meter}` as 5 m and `\num{42}` as 42. Click a rendered quantity to edit its LaTeX. Text and equations support `\num`, `\SI`, `\qty`, `\si` and `\unit` with decimal or scientific notation, SI prefixes, compound units and powers. For example, `\qty{9.81}{\metre\per\second\squared}` displays 9.81 m s⁻². The saved `.tex` retains the original commands.
+
+The visual preview uses the package defaults. Commands with options, custom units, lists, ranges or uncertainties appear as editable LaTeX. Package options, `\sisetup` and custom unit declarations also switch quantities to source display. Browser PDF export uses the bundled siunitx 3.6.8 package, including its rounding, locale and table formatting. The browser tests cover quantities in text and math, a neighboring edit, saving the source and a PDF with native rounding. Run `npm run test:e2e -- siunitx.e2e.js` to repeat them.
 
 ## Export a PDF
 
@@ -63,6 +98,10 @@ The [bundled local compiler helper](scripts/local-compiler.js) listens on all in
 <p align="center">
   <img src="docs/screenshots/demo2.png" alt="Texure toolbar and visual editor" width="800" />
 </p>
+
+## Compiler diagnostics
+
+Choose **File → Settings → Show logs** to compile the document and inspect errors and warnings. **Go to line** opens the matching source, selects the reported column or line, and provides a hint for common errors. Errors in a package, an included file, or a generated preamble line stay visible with their compiler location. Editing the source clears outdated highlights.
 
 ## Export accessible HTML
 
@@ -94,6 +133,8 @@ npm run test:pages
 `npm run test:e2e` starts Vite on `127.0.0.1:4175` and tests the editor and PDF export. Set `TEXURE_VERIFY_PORT` if that port is in use. `npm run test:pages` starts a separate local server and compiles PDFs from the Pages build. The browser tests use fresh browser contexts. They restrict requests to other servers, but they do not replace a network firewall. The Pages tests also verify that bundled KaTeX renders equations without a CDN.
 
 Save any screenshots and traces you want to keep before rerunning the tests. The editor tests replace `test-results/`, and the Pages tests replace `test-results-pages/`.
+
+`npm run test:e2e -- multicols.e2e.js` compares edited sections and automatically balanced whole documents with native PDF coordinates, then opens the standalone HTML offline at desktop and phone widths.
 
 The property tests use a fixed fast-check seed for package inference and preamble cases. The coverage report excludes `src/App.jsx`, `src/main.jsx`, and `scripts/`.
 

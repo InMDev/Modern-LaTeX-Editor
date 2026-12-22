@@ -1,0 +1,20 @@
+.texure-columns {
+  column-gap: 10pt;
+  overflow-wrap: anywhere;
+}
+
+.texure-column-break {
+  break-after: column;
+}
+
+.texure-columns :is(.math-block, pre, table, math[display="block"]) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  break-inside: avoid;
+}
+
+@media screen and (max-width: 40rem) {
+  .texure-columns { column-count: 1 !important; }
+  .texure-column-break { break-after: auto; }
+}

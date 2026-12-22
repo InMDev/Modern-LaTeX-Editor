@@ -1,5 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Source+Code+Pro:ital,wght@0,400;0,700;1,400;1,700&family=Source+Serif+Pro:ital,wght@0,400;0,700;1,400;1,700&display=swap');
 
+@import './lib/multicols.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -30,8 +32,8 @@
 /* Accurate LaTeX Layout Styles for Visual Editor */
 .latex-render-visual-editor {
     font-family: 'KaTeX_Main', 'Latin Modern Roman', 'Computer Modern', 'Source Serif Pro', serif !important;
-    font-size: 10pt !important;
-    line-height: 1.25 !important;
+    font-size: var(--page-font, 10pt) !important;
+    line-height: var(--page-leading, 1.25) !important;
     color: #000000 !important;
     text-shadow: none !important;
 }
@@ -39,8 +41,8 @@
 /* Paragraph spacing and indents */
 .latex-render-visual-editor p {
     font-family: 'KaTeX_Main', 'Latin Modern Roman', 'Computer Modern', 'Source Serif Pro', serif !important;
-    font-size: 10pt !important;
-    line-height: 1.25 !important;
+    font-size: var(--page-font, 10pt) !important;
+    line-height: var(--page-leading, 1.25) !important;
     text-align: justify;
     text-indent: 1.5em !important;
     margin-top: 0 !important;
@@ -96,7 +98,7 @@
 
 .latex-render-visual-editor h4 {
     font-family: 'KaTeX_Main', 'Latin Modern Roman', 'Computer Modern', 'Source Serif Pro', serif !important;
-    font-size: 10pt !important; /* LaTeX \normalsize */
+    font-size: var(--page-font, 10pt) !important; /* LaTeX \normalsize */
     font-weight: bold !important;
     color: #000000 !important;
     text-align: left;
@@ -109,7 +111,7 @@
 .latex-render-visual-editor blockquote {
     font-family: 'KaTeX_Main', 'Latin Modern Roman', 'Computer Modern', 'Source Serif Pro', serif !important;
     font-size: 9pt !important; /* LaTeX \small */
-    line-height: 1.25 !important;
+    line-height: var(--page-leading, 1.25) !important;
     margin-left: 0;
     margin-right: 2.5em !important;
     padding-left: 2.5em !important;
@@ -146,8 +148,8 @@
 
 .latex-render-visual-editor li {
     font-family: 'KaTeX_Main', 'Latin Modern Roman', 'Computer Modern', 'Source Serif Pro', serif !important;
-    font-size: 10pt !important;
-    line-height: 1.25 !important;
+    font-size: var(--page-font, 10pt) !important;
+    line-height: var(--page-leading, 1.25) !important;
     margin-top: 0.2em !important;
     margin-bottom: 0.2em !important;
     color: #000000 !important;
@@ -217,12 +219,12 @@
 }
 
 .latex-page {
-    width: 8.5in !important;
-    min-height: 11in !important;
+    width: 100% !important;
+    min-height: var(--page-height, 11in) !important;
     background: #ffffff !important;
     border: 1px solid #e2e8f0 !important;
     box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05) !important;
-    padding: 1in !important;
+    padding: var(--page-top, 1in) var(--page-right, 1in) var(--page-bottom, 1in) var(--page-left, 1in) !important;
     box-sizing: border-box !important;
 }
 

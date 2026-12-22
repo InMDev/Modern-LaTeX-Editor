@@ -1,6 +1,7 @@
 import { CODE_ENVIRONMENT_RE, parseListing, toListingsLanguage } from './codeBlock';
+import { customLatexRanges } from './customLatex';
 
-const USEPACKAGE_RE = /\\usepackage(?:\[[^\]]*\])?\{([^}]*)\}/g;
+const USEPACKAGE_RE = /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}/g;
 const withoutComments = (text) => text.replace(/\\[%\\]|%[^\n]*/g, (part) => part.startsWith('%') ? '' : part);
 
 const appendToPreamble = (preamble, lines) => {
@@ -18,6 +19,7 @@ export const inferRequiredPackages = (latexBody) => {
   if (/\\begin\{justify\}|\\justifying\b|\\justify\{/.test(body)) required.add('ragged2e');
   if (/\\href\{|\\url\{|\\hyperref\[/.test(body)) required.add('hyperref');
   if (/\\begin\{minted\}|\\mintinline\b|\\begin\{lstlisting\}|\\lstinline\b/.test(body)) required.add('listings');
+  if (body.includes('multicols') && [...customLatexRanges(String(latexBody))].some(range => range[3] === 'columns-open')) required.add('multicol');
   return Array.from(required);
 };
 

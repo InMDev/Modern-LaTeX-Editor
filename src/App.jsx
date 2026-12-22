@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import katex from 'katex';
+import { siunitxPreviewMode, siunitxMathTex } from './lib/siunitx';
 import { DEFAULT_LATEX } from './constants/math';
 import { formatInlineSelection } from './lib/formatInlineSelection';
 import { spreadsheetRows, spreadsheetHtml } from './lib/spreadsheet';
@@ -9,11 +10,13 @@ import { formatListSelection, rangeSelectsBlockContent } from './lib/formatList'
 import { codeBlockToDelete, moveAcrossCodeBlock } from './lib/codeBlockEditing';
 import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
 import {
-  Code, Download, NotebookPen, Image as ImageIcon, Minus, X, FileUp, Save, ImagePlus, RotateCw, Settings, History
+  Code, Download, NotebookPen, Image as ImageIcon, Minus, X, FileUp, Save, ImagePlus, RotateCw, Settings, History, Search
 } from 'lucide-react';
 import FootnoteDialog from './features/documents/FootnoteDialog';
 import RibbonToolbar from './features/Toolbar/RibbonToolbar';
 import DropdownMenu from './features/Toolbar/DropdownMenu';
+import { PageLayoutControls, PageRuler, pageStyle } from './features/layout/PageLayoutControls';
+import { readPageLayout, pageLayoutEdit } from './features/layout/pageLayout';
 import LatexSourceEditor from './features/source/LatexSourceEditor';
 import {
   escapeLatex,
@@ -38,6 +41,7 @@ import { inferRequiredPackages, ensureUsePackagesInPreamble, ensureListingPreamb
 import { pickTexFile, writeFileText, isOpenFilePickerSupported } from './lib/fsAccess';
 import { useCompilerPreferences } from './features/compiler/useCompilerPreferences';
 import CompilerSettingsDialog from './features/compiler/CompilerSettingsDialog';
+import { compilerDiagnostics } from './features/compiler/diagnostics';
 import CompilerLogDialog from './features/compiler/CompilerLogDialog';
 import { normalizeLatexForPdf } from './features/compiler/pdfDocument';
 
@@ -84,8 +88,23 @@ export default function LiveLatexEditor() {
 function Editor({ initialWorkspace }) {
   const draft = initialWorkspace?.draft?.doc;
   const [latexCode, setLatexCode] = useState(draft?.source ?? DEFAULT_LATEX);
+  const pageLayout = useMemo(() => readPageLayout(latexCode), [latexCode]);
   const [htmlContent, setHtmlContent] = useState("");
   const [activeTab, setActiveTab] = useState('both'); 
+  const [sourceToolsOpen, setSourceToolsOpen] = useState(false);
+  const [selectionRequest, setSelectionRequest] = useState(null);
+  const sourceToolsTrigger = useRef(null);
+  function showSource() {
+    setActiveTab(current => current === 'both' ? current : 'latex');
+  }
+  function navigateToSource({ start, end = start }) {
+    showSource();
+    setSelectionRequest({ start, end });
+  }
+  function closeSourceTools() {
+    setSourceToolsOpen(false);
+    sourceToolsTrigger.current?.focus();
+  }
   const [splitPreviewMode, setSplitPreviewMode] = useState('visual'); // visual | pdf
   const [splitPct, setSplitPct] = useState(() => {
     try {
@@ -96,6 +115,7 @@ function Editor({ initialWorkspace }) {
       return 50;
     }
   });
+  const sourcePaneRef = useRef(null);
   const visualEditorRef = useRef(null);
   const visualScrollRef = useRef(null);
   const lastSource = useRef(null); 
@@ -121,6 +141,8 @@ function Editor({ initialWorkspace }) {
   const [logOpen, setLogOpen] = useState(false);
   const [logLoading, setLogLoading] = useState(false);
   const [logText, setLogText] = useState('');
+  const [logSource, setLogSource] = useState(null);
+
   const [compileStatus, setCompileStatus] = useState('idle'); // idle | checking | success | error
   const [compileSummary, setCompileSummary] = useState('');
   const [activeFileHandle, setActiveFileHandle] = useState(null);
@@ -147,6 +169,11 @@ function Editor({ initialWorkspace }) {
   const lintTimer = useRef(null);
   const lintReqId = useRef(0);
   const { compilerMode, selectCompilerMode, localCompilerUrl, changeLocalCompilerUrl } = useCompilerPreferences();
+  const diagnosticItems = React.useMemo(() =>
+    logSource?.original === latexCode && logSource.mode === compilerMode
+      ? compilerDiagnostics(logText, latexCode, logSource.compiled, logSource.root) : [],
+  [logText, latexCode, logSource, compilerMode]);
+
   const lastBrowserCompileRef = useRef(null);
   const latexCodeRef = useRef(latexCode);
   latexCodeRef.current = latexCode;
@@ -168,6 +195,7 @@ function Editor({ initialWorkspace }) {
   const pdfDebounceRef = useRef(null);
 
   const applyDocument = (doc) => {
+    setSelectionRequest(null);
     lastSource.current = null;
     savedSelectionRef.current = null;
     setRenaming(false);
@@ -359,7 +387,7 @@ function Editor({ initialWorkspace }) {
     }
     while (h.redo.length && bytes > VISUAL_HISTORY_BYTES) bytes -= entryBytes(h.redo.shift());
   };
-  const OPEN_MATH_EDITOR = '.math-inline input, .math-block textarea';
+  const OPEN_MATH_EDITOR = '.math-inline input, .math-inline textarea, .math-block textarea';
 
   const nodePath = (root, node) => {
     const path = [];
@@ -512,6 +540,39 @@ function Editor({ initialWorkspace }) {
     h.group = kind ? { kind, time: now, after } : null;
   };
 
+  const changePageLayout = (field, value, gesture) => {
+    const source = latexCodeRef.current;
+    const model = source === latexCode ? pageLayout : readPageLayout(source);
+    const edit = pageLayoutEdit(source, model, field, value);
+    if (!edit) return;
+    const { start, end, text } = edit;
+    const next = source.slice(0, start) + text + source.slice(end);
+    if (next === source) return;
+    // A controlled textarea assignment moves its caret to the end. Splice the same range in display coordinates first.
+    const input = sourcePaneRef.current?.querySelector('textarea[aria-label="LaTeX source"]');
+    if (input) {
+      const displayStart = source.slice(0, start).replace(/\r\n/g, '\n').length;
+      const displayEnd = displayStart + source.slice(start, end).replace(/\r\n/g, '\n').length;
+      const direction = input.selectionDirection;
+      input.setRangeText(text.replace(/\r\n?/g, '\n'), displayStart, displayEnd, 'preserve');
+      if (direction === 'backward') input.setSelectionRange(input.selectionStart, input.selectionEnd, direction);
+    }
+    const h = visualHistoryRef.current;
+    if (h.base) {
+      if (!gesture || h.group !== gesture) {
+        h.undo.push({ html: h.base.html, selection: h.base.selection, originalSource: source });
+      }
+      h.redo = [];
+      h.group = gesture || null;
+      h.base = { ...h.base, originalSource: next };
+      trimVisualHistory(h);
+    }
+    lastSource.current = 'visual';
+    latexCodeRef.current = next;
+    setLatexCode(next);
+    setImageOverlayTick(t => t + 1);
+  };
+
   // For DOM setup that is part of an already recorded edit, so it must not
   // become a step of its own or discard redo.
   const syncVisualWithoutHistory = (target) => {
@@ -604,7 +665,7 @@ function Editor({ initialWorkspace }) {
       codeBlock.setAttribute('data-texure-code-lang', target.value);
     }
     const currentHtml = visualEditorRef.current.innerHTML;
-    const isEditingMath = !!visualEditorRef.current.querySelector('.math-inline input, .math-block textarea');
+    const isEditingMath = !!visualEditorRef.current.querySelector(OPEN_MATH_EDITOR);
     const hasLiteralField = !!visualEditorRef.current.querySelector(LITERAL_TEXT_FIELDS) || target?.matches?.('.texure-custom-latex textarea');
     const maybeClean = maybeSanitizeEditorHtml(currentHtml);
     // Avoid clobbering dynamically-attached listeners (math input, confirm button, live preview)
@@ -2121,10 +2182,14 @@ function Editor({ initialWorkspace }) {
 
 	  const editMathElement = (el) => {
 	        const isBlock = el.classList.contains('math-block');
+        const { preamble, body } = splitLatexDocument(latexCodeRef.current);
+        const siunitx = siunitxPreviewMode(preamble, body) === 'default';
 	        const latex = decodeURIComponent(el.getAttribute('data-latex') || "");
 	        
-	        const input = document.createElement(isBlock ? 'textarea' : 'input');
+	        const multiline = isBlock || (el.hasAttribute('data-texure-math-delimiter') && /[\r\n]/.test(latex));
+	        const input = document.createElement(multiline ? 'textarea' : 'input');
 	        input.value = latex;
+	        const initialValue = input.value;
 	        input.placeholder = 'click me to edit the equation';
 	        input.className = isBlock 
 	          ? "w-full p-2 border-2 border-blue-500 rounded bg-slate-50 font-mono text-sm shadow-inner" 
@@ -2156,7 +2221,7 @@ function Editor({ initialWorkspace }) {
           let html = '';
           try {
             const val = input.value || (isBlock ? '\\quad' : '\\,');
-            html = katex.renderToString(val, { displayMode: isBlock, throwOnError: false, trust: false });
+            html = katex.renderToString(siunitx ? siunitxMathTex(val) ?? val : val, { displayMode: isBlock, throwOnError: false, trust: false });
           } catch (err) {
             html = '<span style="color:#dc2626">Error</span>';
           }
@@ -2206,10 +2271,10 @@ function Editor({ initialWorkspace }) {
         const commit = () => {
             if (committed) return;
             committed = true;
-            const newLatex = input.value;
+            const newLatex = input.value === initialValue ? latex : input.value;
             let rendered = "";
             try {
-                rendered = katex.renderToString(newLatex, { displayMode: isBlock, throwOnError: false, trust: false });
+                rendered = katex.renderToString(siunitx ? siunitxMathTex(newLatex) ?? newLatex : newLatex, { displayMode: isBlock, throwOnError: false, trust: false });
             } catch(err) { rendered = `<span class="text-red-500">Err</span>`; }
             
             el.setAttribute('data-latex', encodeURIComponent(newLatex));
@@ -2494,6 +2559,7 @@ function Editor({ initialWorkspace }) {
       if (!isCurrentSource()) return;
       setCompileStatus(ok ? 'success' : 'error');
       setCompileSummary(summary);
+      setLogSource({ original: latexCodeRef.current, compiled: source, root: 'main.tex', mode: 'wasm' });
       setLogText(log);
     };
     try {
@@ -2528,6 +2594,10 @@ function Editor({ initialWorkspace }) {
       return;
     }
 
+    const recordLog = (text) => {
+      setLogSource({ original: code, compiled: code, root: compilerMode === 'local' ? 'document.tex' : 'main.tex', mode: compilerMode });
+      setLogText(text);
+    };
     if (compilerMode === 'local') {
       try {
         const url = localCompilerUrl || 'http://localhost:5001';
@@ -2543,19 +2613,19 @@ function Editor({ initialWorkspace }) {
         if (r.ok && data?.status === 'success') {
           setCompileStatus('success');
           setCompileSummary('Compiled successfully');
-          setLogText('Compiled successfully. No errors reported by local compiler.');
+          recordLog(data.log || 'Compiled successfully. No errors reported by local compiler.');
         } else {
           setCompileStatus('error');
           const log = data?.log || data?.error || data?.message || (typeof data === 'string' ? data : '') || 'Local compiler did not return details.';
           const summary = summarizeLatexLog(log) || 'Compilation failed';
           setCompileSummary(summary);
-          setLogText(log || 'Unknown error.');
+          recordLog(log || 'Unknown error.');
         }
       } catch (e) {
         if (currentId !== lintReqId.current) return;
         setCompileStatus('error');
         setCompileSummary('Local compiler offline');
-        setLogText(`Failed to contact local compiler at ${localCompilerUrl}.\n\nEnsure a secured local compiler helper is running. The bundled scripts/local-compiler.js is not sandboxed and must not be run without restricting and securing it.\n\nError details: ${String(e)}`);
+        recordLog(`Failed to contact local compiler at ${localCompilerUrl}.\n\nEnsure a secured local compiler helper is running. The bundled scripts/local-compiler.js is not sandboxed and must not be run without restricting and securing it.\n\nError details: ${String(e)}`);
       }
       return;
     }
@@ -2563,7 +2633,7 @@ function Editor({ initialWorkspace }) {
     if (!ENABLE_RTEX) {
       setCompileStatus('idle');
       setCompileSummary('Diagnostics unavailable');
-      setLogText('Compiler diagnostics are disabled or unavailable.\n\nTo enable diagnostics, you can:\n1. Choose "In-Browser WASM" in File -> Settings, then click Show logs to compile in your browser.\n2. Choose "Local Compiler" in File -> Settings and use a secured local compiler helper.\n3. Enable VITE_ENABLE_RTEX in your .env.local configuration file.');
+      recordLog('Compiler diagnostics are disabled or unavailable.\n\nTo enable diagnostics, you can:\n1. Choose "In-Browser WASM" in File -> Settings, then click Show logs to compile in your browser.\n2. Choose "Local Compiler" in File -> Settings and use a secured local compiler helper.\n3. Enable VITE_ENABLE_RTEX in your .env.local configuration file.');
       return;
     }
     try {
@@ -2578,19 +2648,19 @@ function Editor({ initialWorkspace }) {
       if (r.ok && data?.status === 'success') {
         setCompileStatus('success');
         setCompileSummary('Compiled successfully');
-        setLogText('Compiled successfully. No errors reported by the compiler.');
+        recordLog(data.log || 'Compiled successfully. No errors reported by the compiler.');
       } else {
         setCompileStatus('error');
         const log = data?.log || data?.error || data?.message || (typeof data === 'string' ? data : '') || 'Compiler did not return details.';
         const summary = summarizeLatexLog(log) || 'Compilation failed';
         setCompileSummary(summary);
-        setLogText(log || 'Unknown error.');
+        recordLog(log || 'Unknown error.');
       }
     } catch (e) {
       if (currentId !== lintReqId.current) return;
       setCompileStatus('error');
       setCompileSummary('Failed to contact compiler');
-      setLogText(`Failed to retrieve compiler log.\n\n${String(e)}`);
+      recordLog(`Failed to retrieve compiler log.\n\n${String(e)}`);
     }
   };
 
@@ -2625,6 +2695,7 @@ function Editor({ initialWorkspace }) {
     if (compilerMode === 'wasm') {
       const last = lastBrowserCompileRef.current;
       if (last && last.source === normalizeLatexForPdf(latexCode)) {
+        setLogSource({ original: latexCode, compiled: last.source, root: 'main.tex', mode: 'wasm' });
         setLogText(last.log);
         return;
       }
@@ -2635,7 +2706,7 @@ function Editor({ initialWorkspace }) {
       return;
     }
     // If we already have a log from background checking, don't recompile.
-    if (!logText) {
+    if (!logText || logSource?.original !== latexCode || logSource?.mode !== compilerMode) {
       setLogLoading(true);
       const id = ++lintReqId.current;
       await compileForDiagnostics(latexCode, id);
@@ -2900,6 +2971,7 @@ function Editor({ initialWorkspace }) {
       if (compilerMode !== 'wasm') {
         setCompileStatus('error');
         setCompileSummary(summarizeLatexLog(String(e?.message || '')) || 'Compilation failed');
+        setLogSource({ original: latexCode, compiled: exportLatex, root: compilerMode === 'local' ? 'document.tex' : 'main.tex', mode: compilerMode });
         setLogText(String(e?.message || e || 'PDF export failed.'));
       }
       setLogOpen(true);
@@ -2917,7 +2989,14 @@ function Editor({ initialWorkspace }) {
       onRestore={(version) => runDocumentAction(async () => {
         if (await documents.restore(version, applyDocument)) setHistoryOpen(false);
       })} />}
-    <div className="flex flex-col h-screen bg-slate-50 font-sans text-slate-800">
+    <div className="flex flex-col h-screen bg-slate-50 font-sans text-slate-800" onKeyDown={event => {
+      if (!documentBusy && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        showSource();
+        setSourceToolsOpen(true);
+        document.getElementById('source-find-query')?.focus();
+      }
+    }}>
       {/* Header */}
       <header className="z-20 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 shadow-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:px-6">
         <div className="flex items-center gap-3 min-w-0">
@@ -3043,6 +3122,15 @@ function Editor({ initialWorkspace }) {
         </div>
 
         <div className="col-start-2 row-start-1 flex items-center gap-2 justify-self-end sm:col-start-3">
+        <button ref={sourceToolsTrigger} type="button" aria-label="Find and outline" title="Find and outline"
+          disabled={documentBusy} aria-expanded={sourceToolsOpen && (activeTab === 'latex' || activeTab === 'both')}
+          onClick={() => {
+            if (sourceToolsOpen && (activeTab === 'latex' || activeTab === 'both')) closeSourceTools();
+            else { showSource(); setSourceToolsOpen(true); }
+          }}
+          className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 aria-expanded:bg-blue-50">
+          <Search size={19} aria-hidden="true" />
+        </button>
         {SHOW_STATUS_BUTTON && (
           <button
             onClick={showCompileLog}
@@ -3084,7 +3172,8 @@ function Editor({ initialWorkspace }) {
         {/* LEFT: LaTeX */}
         {(activeTab === 'latex' || activeTab === 'both') && (
           <div
-            className={`flex flex-col border-r border-slate-200 bg-slate-900 ${activeTab === 'both' ? 'flex-shrink-0 min-w-0' : 'w-full'}`}
+            ref={sourcePaneRef}
+            className={`source-pane flex flex-col border-r border-slate-200 bg-slate-900 ${activeTab === 'both' ? 'flex-shrink-0 min-w-0' : 'w-full'}`}
             style={activeTab === 'both' ? { flexBasis: `${splitPct}%` } : undefined}
           >
             <div className="flex items-center justify-between px-4 py-1.5 bg-slate-800 border-b border-slate-700 text-slate-400 text-[10px] uppercase tracking-wider font-semibold">
@@ -3092,15 +3181,20 @@ function Editor({ initialWorkspace }) {
             </div>
             <LatexSourceEditor
               value={latexCode}
-              onChange={(e) => {
+              diagnostics={diagnosticItems}
+              toolsOpen={sourceToolsOpen}
+              onCloseTools={closeSourceTools}
+              navigate={navigateToSource}
+              selectionRequest={selectionRequest}
+              onNavigated={() => setSelectionRequest(null)}
+              onChange={(source, inputType) => {
                 lastSource.current = 'latex'; // Mark source
                 const fence = sourceFenceRef.current;
-                const inputType = e.nativeEvent?.inputType;
                 if (inputType === 'historyUndo') fence.redoable += 1;
                 else if (inputType === 'historyRedo') fence.redoable = Math.max(0, fence.redoable - 1);
                 else fence.redoable = 0;
-                fence.userValue = e.target.value;
-                setLatexCode(e.target.value);
+                fence.userValue = source;
+                setLatexCode(source);
               }}
             />
           </div>
@@ -3166,9 +3260,12 @@ function Editor({ initialWorkspace }) {
               }}
             />
 
+            <PageLayoutControls model={pageLayout} onChange={changePageLayout} />
+
             {/* Document Surface */}
             <div ref={visualScrollRef} className="flex-1 overflow-y-auto bg-slate-100 p-8">
-              <div className="flex justify-center">
+              <div className="texure-page-stack" style={pageStyle(pageLayout, visualZoom)}>
+                <PageRuler model={pageLayout} onChange={changePageLayout} />
                 <div
                   className="
                     latex-page outline-none
@@ -3492,6 +3589,12 @@ function Editor({ initialWorkspace }) {
         compilerMode={compilerMode}
         compileSummary={compileSummary}
         logText={logText}
+        diagnostics={diagnosticItems}
+        onJump={(range) => {
+          setLogOpen(false);
+          setSettingsOpen(false);
+          navigateToSource(range);
+        }}
         onClose={() => setLogOpen(false)}
       />
     )}

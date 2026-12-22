@@ -34,7 +34,7 @@ for (const name of ['THIRD-PARTY-COMPILER.txt', 'BUSYTEX-LICENSE.txt']) {
 }
 
 const compilerDir = path.join(distDir, 'browser-compiler', 'busytex');
-for (const name of ['busytex_worker.js', 'busytex_biber.js', 'busytex_pipeline.js', 'busytex.js', 'busytex.wasm', 'texlive-recommended.js', 'texlive-recommended.data', 'versions.txt']) {
+for (const name of ['busytex_worker.js', 'busytex_biber.js', 'busytex_pipeline.js', 'busytex.js', 'busytex.wasm', 'texlive-recommended.js', 'texlive-recommended.data', 'siunitx-3.6.8.json', 'versions.txt']) {
   const file = path.join(compilerDir, name);
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) fail(`Missing browser compiler asset: ${name}`);
   if (fs.statSync(file).size === 0) fail(`Empty browser compiler asset: ${name}`);
