@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
-import { inspectPdf } from '../support/pdf.js';
+import { inspectPdf } from '../../support/pdf.js';
 
 const documentText = String.raw`\documentclass{article}
 \usepackage{xcolor}

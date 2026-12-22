@@ -1,15 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { DEFAULT_LATEX } from './constants/math';
 import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
-import { 
-  FileText, Code, Bold, Italic, Underline, List, ListOrdered, 
-  Heading1, Heading2, Download, Type, NotebookPen,
-  Undo, Redo, Palette, Highlighter, Link as LinkIcon, Image as ImageIcon,
-  AlignLeft, AlignCenter, AlignRight, AlignJustify,
-  Indent, Outdent, CheckSquare, Minus, Plus,
-  ChevronDown, Sigma, Terminal, SquareTerminal, 
-  Calculator, ArrowRight, X, Divide, ChevronRight,
-  Superscript, Subscript, FunctionSquare, FileUp, Save, ImagePlus, RotateCw, Settings
+import {
+  FileText, Code, Download, Type, NotebookPen, Image as ImageIcon, Minus, SquareTerminal, X, FileUp, Save, ImagePlus, RotateCw, Settings
 } from 'lucide-react';
 import RibbonToolbar from './features/Toolbar/RibbonToolbar';
 import DropdownMenu from './features/Toolbar/DropdownMenu';
@@ -23,30 +16,19 @@ import {
   summarizeLatexLog,
   compileWithWasmLatex,
 } from './lib/latex';
-import { compileLatexInBrowser, BROWSER_COMPILER_FIRST_LOAD_MB } from './lib/browserCompiler';
+import { compileLatexInBrowser } from './lib/browserCompiler';
 import { sanitizeEditorHtml, maybeSanitizeEditorHtml } from './lib/sanitize';
 import { putImageFile, getImageRecord } from './lib/idb';
 import { inferRequiredPackages, ensureUsePackagesInPreamble } from './lib/preamble';
 import { pickTexFile, readFileText, writeFileText, isOpenFilePickerSupported } from './lib/fsAccess';
+import { useCompilerPreferences } from './features/compiler/useCompilerPreferences';
+import CompilerSettingsDialog from './features/compiler/CompilerSettingsDialog';
+import CompilerLogDialog from './features/compiler/CompilerLogDialog';
+import { normalizeLatexForPdf, pdfFilename } from './features/compiler/pdfDocument';
 
 // --- ENV FLAGS ---
 // Enable when the env var is the string 'true'.
 const ENABLE_RTEX = import.meta.env.VITE_ENABLE_RTEX === 'true';
-// GitHub Pages is static hosting: there is no /api proxy, so the browser compiler replaces the remote one.
-const STATIC_PAGES = import.meta.env.VITE_STATIC_PAGES === 'true';
-const COMPILER_NOTICE_URL = `${(import.meta.env.BASE_URL || '/').replace(/\/?$/, '/')}THIRD-PARTY-COMPILER.txt`;
-
-const resolveInitialCompilerMode = () => {
-  let stored = null;
-  try { stored = localStorage.getItem('texure.compilerMode'); } catch { /* storage unavailable */ }
-  if (stored === 'local' || stored === 'wasm') return stored;
-  if (!STATIC_PAGES && stored === 'remote') return 'remote';
-  if (stored === 'remote') {
-    try { localStorage.setItem('texure.compilerMode', 'wasm'); } catch { /* storage unavailable */ }
-  }
-  return 'wasm';
-};
-
 const base64ToPdfBlob = (b64) => {
   const byteChars = atob(b64);
   const bytes = new Uint8Array(byteChars.length);
@@ -114,19 +96,12 @@ export default function LiveLatexEditor() {
   const [imageOverlayRect, setImageOverlayRect] = useState(null);
   const lintTimer = useRef(null);
   const lintReqId = useRef(0);
-  const [compilerMode, setCompilerMode] = useState(resolveInitialCompilerMode);
+  const { compilerMode, selectCompilerMode, localCompilerUrl, changeLocalCompilerUrl } = useCompilerPreferences();
   const lastBrowserCompileRef = useRef(null);
   const latexCodeRef = useRef(latexCode);
   latexCodeRef.current = latexCode;
   const compilerModeRef = useRef(compilerMode);
   compilerModeRef.current = compilerMode;
-  const [localCompilerUrl, setLocalCompilerUrl] = useState(() => {
-    try {
-      return localStorage.getItem('texure.localCompilerUrl') || 'http://localhost:5001';
-    } catch {
-      return 'http://localhost:5001';
-    }
-  });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const katexLinkRef = useRef(null);
   const katexScriptRef = useRef(null);
@@ -2030,31 +2005,6 @@ export default function LiveLatexEditor() {
     setImageImportOpen(true);
   };
 
-  // Parse LaTeX log to a short human-friendly summary
-  const summarizeLatexLog = (log) => {
-    if (!log) return '';
-    // Common LaTeX error lines start with '!'
-    const lines = log.split(/\r?\n/);
-    const bangIdx = lines.findIndex(l => l.trim().startsWith('!'));
-    if (bangIdx !== -1) {
-      const err = lines[bangIdx].replace(/^!\s*/, '');
-      // Try to capture following context line(s)
-      const ctx = lines[bangIdx + 1] || '';
-      // Extract line number like 'l.23'
-      const lnMatch = ctx.match(/l\.(\d+)/);
-      const ln = lnMatch ? ` at line ${lnMatch[1]}` : '';
-      return `${err}${ln}`.trim();
-    }
-    // Fallbacks
-    const overfull = lines.find(l => l.includes('Overfull'));
-    if (overfull) return overfull.trim();
-    const underfull = lines.find(l => l.includes('Underfull'));
-    if (underfull) return underfull.trim();
-    const genericErr = lines.find(l => /error/i.test(l));
-    if (genericErr) return genericErr.trim();
-    return '';
-  };
-
   const formatBrowserCompileError = (e) => {
     const message = String(e?.message || e || 'Browser compilation failed.');
     return e?.log ? `${message}\n\n${e.log}` : message;
@@ -2064,7 +2014,7 @@ export default function LiveLatexEditor() {
   // finish is the newest; status is only shown when it still matches the editor source.
   const compileInBrowserAndRecord = async (source, { shouldRun } = {}) => {
     const isCurrentSource = () =>
-      compilerModeRef.current === 'wasm' && source === normalizeLatexForPdfPreview(latexCodeRef.current);
+      compilerModeRef.current === 'wasm' && source === normalizeLatexForPdf(latexCodeRef.current);
     const record = (ok, log, summary) => {
       lastBrowserCompileRef.current = { source, ok, log };
       if (!isCurrentSource()) return;
@@ -2097,7 +2047,7 @@ export default function LiveLatexEditor() {
   const compileForDiagnostics = async (code, currentId) => {
     if (compilerMode === 'wasm') {
       try {
-        await compileInBrowserAndRecord(normalizeLatexForPdfPreview(code), {
+        await compileInBrowserAndRecord(normalizeLatexForPdf(code), {
           shouldRun: () => currentId === lintReqId.current,
         });
       } catch { /* outcome already recorded in the log */ }
@@ -2177,7 +2127,7 @@ export default function LiveLatexEditor() {
     if (compilerMode === 'wasm') {
       ++lintReqId.current;
       const last = lastBrowserCompileRef.current;
-      if (!last || last.source !== normalizeLatexForPdfPreview(latexCode)) {
+      if (!last || last.source !== normalizeLatexForPdf(latexCode)) {
         setCompileStatus('idle');
         setCompileSummary('');
       }
@@ -2200,7 +2150,7 @@ export default function LiveLatexEditor() {
     setLogOpen(true);
     if (compilerMode === 'wasm') {
       const last = lastBrowserCompileRef.current;
-      if (last && last.source === normalizeLatexForPdfPreview(latexCode)) {
+      if (last && last.source === normalizeLatexForPdf(latexCode)) {
         setLogText(last.log);
         return;
       }
@@ -2277,50 +2227,6 @@ export default function LiveLatexEditor() {
 
   const isPdfPreviewVisible =
     ENABLE_PDF_VIEW && (activeTab === 'pdf' || (activeTab === 'both' && splitPreviewMode === 'pdf'));
-
-	  const normalizeLatexForPdfPreview = (input) => {
-	    let out = String(input || '');
-
-	    // Avoid xcolor errors when "transparent" is accidentally used as a color name.
-	    out = out.replace(/\\colorbox\{transparent\}\{([^}]*)\}/gi, '$1');
-	    out = out.replace(/\\textcolor\{transparent\}\{([^}]*)\}/gi, '$1');
-
-	    // Normalize legacy/invalid hex colors that use `#rrggbb` directly.
-	    out = out.replace(/\\textcolor\{#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\}\{/g, (_m, hex) => {
-	      const h = String(hex || '');
-	      const v = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
-	      return `\\textcolor[HTML]{${v.toUpperCase()}}{`;
-	    });
-	    out = out.replace(/\\colorbox\{#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\}\{/g, (_m, hex) => {
-	      const h = String(hex || '');
-	      const v = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
-	      return `\\colorbox[HTML]{${v.toUpperCase()}}{`;
-	    });
-
-	    // Convert minted to listings to avoid pygmentize/shell-escape requirements on remote compilers.
-	    out = out.replace(/\\begin\{minted\}(?:\[[^\]]*\])?\{([^}]*)\}([\s\S]*?)\\end\{minted\}/g, (_, lang, body) => {
-	      const code = String(body || '').replace(/^\n/, '').replace(/\n$/, '');
-	      const safeLang = String(lang || '').trim();
-      const opt = safeLang ? `[language=${safeLang}]` : '';
-      return `\\begin{lstlisting}${opt}\n${code}\n\\end{lstlisting}`;
-    });
-    out = out.replace(/\\mintinline(?:\[[^\]]*\])?\{([^}]*)\}([^\s])([\s\S]*?)\2/g, (_, _lang, _delim, code) => {
-      return `\\texttt{${escapeLatex(String(code || ''))}}`;
-    });
-    out = out.replace(/\\mintinline(?:\[[^\]]*\])?\{([^}]*)\}\{([\s\S]*?)\}/g, (_, _lang, code) => {
-      return `\\texttt{${escapeLatex(String(code || ''))}}`;
-    });
-    out = out.replace(/^\s*\\usepackage(?:\[[^\]]*\])?\{minted\}\s*$/gmi, '');
-
-    if (/\\begin\{lstlisting\}/.test(out) && !/\\usepackage(?:\[[^\]]*\])?\{listings\}/.test(out)) {
-      const insertPoint = out.indexOf('\\begin{document}');
-      if (insertPoint !== -1) {
-        out = out.slice(0, insertPoint) + '\\usepackage{listings}\n' + out.slice(insertPoint);
-      }
-    }
-
-    return out;
-  };
 
   // Single compile path shared by export, PDF preview and the log for every compiler mode.
   const compileLatexToPdf = async (latex, { timeoutMs = 25000, shouldRun } = {}) => {
@@ -2399,7 +2305,7 @@ export default function LiveLatexEditor() {
 
   const refreshPdfPreview = async ({ force = false } = {}) => {
     if (!isPdfPreviewVisible) return;
-    const exportLatex = normalizeLatexForPdfPreview(latexCode);
+    const exportLatex = normalizeLatexForPdf(latexCode);
     if (!force && exportLatex === pdfLastCodeRef.current && pdfUrl) return;
 
     const reqId = ++pdfReqIdRef.current;
@@ -2494,16 +2400,14 @@ export default function LiveLatexEditor() {
     try { document.documentElement.style.cursor = ''; } catch { /* ignore */ }
   };
 
-  // Export LaTeX to PDF via online compiler services
+  // Export LaTeX through the selected compiler.
   const exportAsPDF = async () => {
     if (exporting) return;
     setExporting(true);
 
-    const exportLatex = normalizeLatexForPdfPreview(latexCode);
+    const exportLatex = normalizeLatexForPdf(latexCode);
 
-    // 1) Generate filename primarily from \title, fallback to 'document'
-    const titleMatch = exportLatex.match(/\\title\{([^}]*)\}/);
-    let filename = ((titleMatch?.[1] || 'document').trim().replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 60) || 'document') + '.pdf';
+    const filename = pdfFilename(exportLatex);
 
     const triggerDownload = (blob) => {
       const url = window.URL.createObjectURL(blob);
@@ -3142,149 +3046,22 @@ export default function LiveLatexEditor() {
       </div>
     )}
     {logOpen && (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-        <div className="w-[90vw] max-w-3xl max-h-[80vh] bg-white rounded-lg shadow-xl border border-slate-200 flex flex-col">
-          <div className="flex items-center justify-between px-4 py-2 border-b border-slate-200">
-            <div className="text-sm font-semibold text-slate-700">LaTeX Compiler Log</div>
-            <button
-              className="p-1 rounded hover:bg-slate-100"
-              onClick={() => setLogOpen(false)}
-              title="Close"
-            >
-              <X size={16} />
-            </button>
-          </div>
-          <div className="p-3 overflow-auto">
-            {logLoading ? (
-              <div className="text-xs text-slate-500">{compilerMode === 'wasm' ? compileSummary || 'Compiling…' : 'Fetching log…'}</div>
-            ) : (
-              <pre className="text-xs leading-relaxed whitespace-pre-wrap break-words bg-slate-50 border border-slate-200 rounded p-3 text-slate-800">
-{logText}
-              </pre>
-            )}
-          </div>
-          <div className="px-4 py-2 border-t border-slate-200 flex justify-end">
-            <button
-              className="px-3 py-1.5 text-xs rounded bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200"
-              onClick={() => setLogOpen(false)}
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      </div>
+      <CompilerLogDialog
+        loading={logLoading}
+        compilerMode={compilerMode}
+        compileSummary={compileSummary}
+        logText={logText}
+        onClose={() => setLogOpen(false)}
+      />
     )}
     {settingsOpen && (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-        <div className="w-[92vw] max-w-md bg-white rounded-lg shadow-xl border border-slate-200 flex flex-col">
-          <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-200">
-            <div className="text-sm font-semibold text-slate-700 flex items-center gap-2">
-              <Settings size={16} /> Compiler Settings
-            </div>
-            <button
-              className="p-1 rounded hover:bg-slate-100"
-              onClick={() => setSettingsOpen(false)}
-              title="Close"
-            >
-              <X size={16} />
-            </button>
-          </div>
-          <div className="p-4 flex flex-col gap-4">
-            <div>
-              <label className="text-xs font-semibold text-slate-600 block mb-2">Compilation Engine</label>
-              <div className="flex flex-col gap-2">
-                <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="compilerMode"
-                    value="wasm"
-                    checked={compilerMode === 'wasm'}
-                    onChange={() => {
-                      setCompilerMode('wasm');
-                      try { localStorage.setItem('texure.compilerMode', 'wasm'); } catch (e) {}
-                    }}
-                    className="mt-0.5"
-                  />
-                  <div>
-                    <span className="font-medium text-slate-800">In-Browser WASM (Experimental)</span>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Compiles with pdfLaTeX (BusyTeX, TeX Live recommended) in a Web Worker; the browser compiler does not send your source to a compilation service. The first compile downloads about {BROWSER_COMPILER_FIRST_LOAD_MB} MB, which the browser then caches. Nothing is downloaded until you export, preview or open Logs. BibTeX, Biber and packages outside TeX Live recommended are not available.{' '}
-                      <a href={COMPILER_NOTICE_URL} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Licenses and source</a>
-                    </p>
-                  </div>
-                </label>
-
-                <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="compilerMode"
-                    value="local"
-                    checked={compilerMode === 'local'}
-                    onChange={() => {
-                      setCompilerMode('local');
-                      try { localStorage.setItem('texure.compilerMode', 'local'); } catch (e) {}
-                    }}
-                    className="mt-0.5"
-                  />
-                  <div>
-                    <span className="font-medium text-slate-800">Local Compiler (localhost)</span>
-                    <p className="text-xs text-slate-500 mt-0.5">Use your machine's local TeX distribution via a helper server. The bundled helper is not sandboxed and can be accessed by other websites; do not run it without restricting and securing it.</p>
-                  </div>
-                </label>
-
-                {!STATIC_PAGES && (
-                  <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="compilerMode"
-                      value="remote"
-                      checked={compilerMode === 'remote'}
-                      onChange={() => {
-                        setCompilerMode('remote');
-                        try { localStorage.setItem('texure.compilerMode', 'remote'); } catch (e) {}
-                      }}
-                      className="mt-0.5"
-                    />
-                    <div>
-                      <span className="font-medium text-slate-800">Remote Server (latexonline.cc / RTEX)</span>
-                      <p className="text-xs text-slate-500 mt-0.5">Sends your source to public compilers through the dev server's /api proxy. Requires internet and is subject to server availability and throttling.</p>
-                    </div>
-                  </label>
-                )}
-              </div>
-            </div>
-
-            {compilerMode === 'local' && (
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-md flex flex-col gap-2">
-                <label className="text-xs font-semibold text-slate-600">Local Helper Server URL</label>
-                <input
-                  type="text"
-                  value={localCompilerUrl}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setLocalCompilerUrl(val);
-                    try { localStorage.setItem('texure.localCompilerUrl', val); } catch (err) {}
-                  }}
-                  placeholder="http://localhost:5001"
-                  className="px-3 py-1.5 text-xs rounded border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200 font-mono w-full"
-                />
-                <div className="text-[10px] leading-relaxed text-slate-500 mt-1">
-                  Use a secured helper and enter its URL above. The bundled helper accepts unauthenticated requests from any origin and runs LaTeX without a sandbox. Do not run it until those risks are addressed.
-                </div>
-              </div>
-            )}
-
-            <div className="flex justify-end pt-2">
-              <button
-                className="px-4 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 text-xs font-medium"
-                onClick={() => setSettingsOpen(false)}
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <CompilerSettingsDialog
+        compilerMode={compilerMode}
+        onSelectCompilerMode={selectCompilerMode}
+        localCompilerUrl={localCompilerUrl}
+        onLocalCompilerUrlChange={changeLocalCompilerUrl}
+        onClose={() => setSettingsOpen(false)}
+      />
     )}
     </React.Fragment>
   );

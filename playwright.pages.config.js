@@ -30,7 +30,7 @@ const appURL = `${origin}${basePath}`;
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
 
 export default defineConfig({
-  testDir: './tests/pages',
+  testDir: './tests/e2e/pages',
   testMatch: '**/*.e2e.js',
   fullyParallel: false,
   workers: 1,

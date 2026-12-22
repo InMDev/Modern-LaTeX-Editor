@@ -1,116 +1,103 @@
-# Modern LaTeX Editor (Texure)
+# Texure
 
-A hybrid LaTeX code + rich-text editor with a visual toolbar, live preview, and one-click PDF export.
+Texure is a LaTeX editor with a source view and a rich text view. You can edit in either view, show them side by side, or use the toolbar to insert headings, lists, links, code, and equations. Texure stores imported images in IndexedDB. It opens and saves `.tex` files through the File System Access API when available and offers a download when it cannot save directly.
 
-- Live demo: [https://inmdev.github.io/Modern-LaTeX-Editor/](https://inmdev.github.io/Modern-LaTeX-Editor/)
-
-<p align="center">
-  <img src="./assets/demo.png" alt="Modern LaTeX Editor demo" width="800" />
-</p>
-
-## Features
-
-- Bidirectional editing: switch between rich-text and LaTeX source (or show both).
-- Ribbon toolbar for headings, lists, alignment, links, code, and math input.
-- Image import with local caching (IndexedDB).
-- Open/save `.tex` using the File System Access API when available (with a download fallback).
-- PDF export with compiler logs/diagnostics.
+[Open the GitHub Pages demo](https://inmdev.github.io/Modern-LaTeX-Editor/)
 
 <p align="center">
-  <img src="./assets/demo2.png" alt="Modern LaTeX Editor toolbar and preview" width="800" />
+  <img src="docs/screenshots/demo.png" alt="Texure with LaTeX source and the visual editor side by side" width="800" />
 </p>
 
-## Getting started
+## Run locally
 
-Prereqs: Node.js 20.19+ (or 22.12+).
+Use Node.js 20.19 or later on the 20.x line, or 22.12 or later.
 
 ```bash
 npm install
 npm run dev
 ```
 
-PDF export uses the in-browser compiler by default. The first `npm run dev` or `npm run build` prepares the pinned compiler assets from GitHub; later runs reuse and verify them. If you previously selected a different compiler, choose **File → Settings → In-Browser WASM** to switch back.
+On first use, `npm run dev` and `npm run build` download and verify the pinned BusyTeX release. Later runs verify and reuse the files in `public/browser-compiler/`. If you run Vite directly, run `npm run prepare:compiler` first.
 
-Build and preview:
+To preview a production build locally, run:
 
 ```bash
 npm run build
 npm run preview
 ```
 
-## Testing
+## Export a PDF
+
+Open the File menu and choose Export PDF. By default, BusyTeX runs pdfLaTeX in a browser worker and does not send your LaTeX source to a compiler service. If you saved a different compiler choice, open Settings in the File menu and select In-Browser WASM.
+
+The first export downloads about 227 MiB of compiler files and TeX Live Recommended data. The browser compiler disables shell escape and does not run BibTeX or Biber. It does not load separate project files or images stored in the editor. If LaTeX reports a missing package or another error, open Logs in the File menu.
+
+The [bundled local compiler helper](scripts/local-compiler.js) listens on all interfaces, accepts requests without authentication, and runs TeX without a sandbox. Do not start it until you restrict access and sandbox it. BusyTeX does not need it.
+
+<p align="center">
+  <img src="docs/screenshots/demo2.png" alt="Texure toolbar and visual editor" width="800" />
+</p>
+
+## Optional development proxy
+
+To enable the RTeX fallback for Remote Server mode, start the development server with `VITE_ENABLE_RTEX` set in the environment:
 
 ```bash
-npm test                       # Vitest unit, component, and property tests
-npx playwright install chromium # once per machine
-npm run test:e2e               # editor browser journeys, including real PDF export via Vite
-npm run build:pages             # prepares the browser compiler and builds Pages
-npm run verify:pages
-npm run test:pages              # real PDF compilation against the built artifact
+VITE_ENABLE_RTEX=true npm run dev
 ```
 
-Browser tests launch their own loopback Vite server on port 4175 and use fresh browser contexts. Set `TEXURE_VERIFY_PORT` to a free port if needed. The editor journeys compile a real PDF from the local Vite app. The harness blocks observed CDN and compiler service requests, but is not a network firewall and does not verify real KaTeX rendering. The separate Pages test compiles real PDFs using the built artifact. Screenshots and traces are saved in `test-results/` and `test-results-pages/`, which are cleared on the next respective run; archive them first.
+Vite reads `.env.local` for client configuration, but the proxy reads the process environment. GitHub Pages cannot run the proxy. The BusyTeX integration does not use `VITE_USE_WASM_LATEX` or `VITE_WASM_LATEX_MODULE`.
 
-Property tests use a fixed fast-check seed for reproducibility and exercise bounded package-inference and preamble inputs. The coverage report excludes `src/App.jsx` and the compiler helper, so the overall percentage is not whole-app coverage.
+## Test changes
 
-## Configuration
-
-Create `.env.local` from `.env.example`:
+Run the Vitest suite and test PDF export in Chromium:
 
 ```bash
-cp .env.example .env.local
-```
-
-Environment variables:
-
-- `VITE_ENABLE_RTEX` (default `false`): enables the optional `/api/rtex` Vite development proxy. Static Pages cannot serve this proxy.
-- `VITE_USE_WASM_LATEX` and `VITE_WASM_LATEX_MODULE` are no longer used by the app. The included browser compiler does not need these flags. Configuration is fixed at build time; editing `.env.local` cannot change an already-deployed site.
-
-## GitHub Pages deployment
-
-This repo includes scripts that build a Pages-friendly artifact (sets the Vite base path and generates `dist/404.html` for SPA fallback):
-
-```bash
+npm test
+npx playwright install chromium
+npm run test:e2e
 npm run build:pages
 npm run verify:pages
+npm run test:pages
 ```
 
-The bundled local compiler helper is not sandboxed and accepts requests from browser origins without authentication. Do not run it until it is restricted and secured. The Pages browser compiler does not need this helper.
+`npm run test:e2e` starts Vite on `127.0.0.1:4175` and tests the editor and PDF export. Set `TEXURE_VERIFY_PORT` if that port is in use. `npm run test:pages` starts a separate local server and compiles PDFs from the Pages build. The browser tests use fresh browser contexts. They restrict requests to other servers, but they do not replace a network firewall or verify KaTeX rendering.
 
-GitHub Pages is static, so `/api/*` compiler proxies are unavailable. The Pages build uses BusyTeX, which runs pdfLaTeX in a browser worker without a local compiler or public compilation service. The first compile downloads approximately 227 MiB of engine and TeX Live Recommended data from the site; allow time and storage. This collection covers common packages, but not every TeX Live package. Missing packages and LaTeX errors appear in the compiler log. Shell escape is disabled, and external tools, arbitrary project files and locally cached editor images are not automatically supplied to the compiler.
+Save any screenshots and traces you want to keep before rerunning the tests. The editor tests replace `test-results/`, and the Pages tests replace `test-results-pages/`.
 
-`build:pages` downloads a pinned BusyTeX release archive (about 498 MiB) from GitHub, checks its SHA-256, and extracts the needed files to ignored `public/browser-compiler/`. The generated assets are included in `dist/`, not committed to Git. CI performs the same build and real browser compilation before deployment. `npm run dev` and `npm run build` also run this preparation automatically. If you invoke Vite directly instead of using the npm scripts, run `npm run prepare:compiler` first.
+The property tests use a fixed fast-check seed for package inference and preamble cases. The coverage report excludes `src/App.jsx`, `src/main.jsx`, and `scripts/`.
 
-The browser compiler is [TeXlyre BusyTeX 1.4.1](https://github.com/TeXlyre/texlyre-busytex/tree/3f85c798a3ded8164bc538eaca5bc978b1d73aa0) (AGPL-3.0-or-later) and TeX Live 2026, with components under their respective licenses. Attribution and source references are in [`public/THIRD-PARTY-COMPILER.txt`](public/THIRD-PARTY-COMPILER.txt), and build information is in the generated asset `versions.txt`. Do not assume all TeX packages are available or that compiling sensitive material is appropriate without reviewing your organization's policies.
+## Deploy to GitHub Pages
 
-Override the default Pages subpath (defaults to `/Modern-LaTeX-Editor/`):
+Set the Pages source to GitHub Actions in the repository settings. The workflow runs the tests, builds the site at `/Modern-LaTeX-Editor/`, and verifies that `dist/404.html` matches `dist/index.html`. It runs the Pages browser tests before deploying the build. Pull requests run the checks without deploying.
+
+The build checks the release archive's SHA-256 and copies the compiler files into `dist/`. Git does not track the generated compiler files. Pages serves them as static files, so visitors do not need a local TeX installation or an `/api/` proxy.
+
+To build, verify, and preview under another repository's path, use the same `BASE_PATH` for each command:
 
 ```bash
 BASE_PATH=/your-repo-name/ npm run build:pages
+BASE_PATH=/your-repo-name/ npm run verify:pages
+BASE_PATH=/your-repo-name/ npm run preview:pages
 ```
 
-Local Pages-style preview:
+## Project structure
 
-```bash
-npm run preview:pages
-```
+- `src/App.jsx` coordinates the source and visual editors and keeps document state. The root `App.jsx` re-exports it for compatibility.
+- `src/features/compiler/` contains compiler preferences, the settings and log dialogs, and PDF preparation. `src/lib/browserCompiler.js` manages the BusyTeX worker.
+- `scripts/compiler/` prepares the BusyTeX files. `scripts/pages/` builds, verifies, and previews the Pages site.
+- `tests/e2e/editor/` tests the local app. `tests/e2e/pages/` tests PDF export, LaTeX errors, and recovery in the built site. The other test directories contain Vitest tests and fixtures.
 
-## Contributing
+Keep editor selection and source synchronization together until their inputs and callbacks are clear. When changing compiler code, preserve saved preferences, worker job order, and URLs under the Pages base path. Run both browser suites after changing PDF export.
 
-Contributions are welcome! Here is how you can help:
+BusyTeX does not use the `texlive-1.2.0.tgz` archive at the root.
 
-- Features & Improvements: Feel free to check the Issues page to suggest new features or pick up existing tasks.
+## Contribute
 
-- Reporting Bugs: Please open an Issue and include:
-
-  - Steps to reproduce the bug.
-
-  - Expected behavior vs. actual behavior.
-
-  - Browser and OS information (helpful for debugging).
-
-Submitting Changes: Please submit a Pull Request (PR) for any code changes.
+Open a pull request for code changes. When reporting a bug, include the steps to reproduce it, what you expected, what happened, and your browser and operating system.
 
 ## License
 
-AGPL-3.0 — see `LICENSE`.
+Texure uses AGPL-3.0. See [LICENSE](LICENSE).
+
+The browser compiler includes TeXlyre BusyTeX 1.4.1 and TeX Live 2026. See the [compiler notices](public/THIRD-PARTY-COMPILER.txt) for component licenses and source links. For compiler build details, see `versions.txt` next to the generated BusyTeX files.

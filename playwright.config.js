@@ -10,7 +10,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
 
 export default defineConfig({
-  testDir: './tests/e2e',
+  testDir: './tests/e2e/editor',
   testMatch: '**/*.e2e.js',
   fullyParallel: false,
   workers: 1,

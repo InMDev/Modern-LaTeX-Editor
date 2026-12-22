@@ -10,10 +10,7 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = process.env.PORT || 4174;
-const defaultPrefix = '/Modern-LaTeX-Editor/';
-const rawPrefix = process.env.BASE_PATH || defaultPrefix;
-const PREFIX = rawPrefix.endsWith('/') ? rawPrefix : rawPrefix + '/';
-const ROOT = path.resolve(__dirname, '..', 'dist');
+const { basePath: PREFIX, distDir: ROOT } = require('./config.cjs');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { inspectPdf } from '../support/pdf.js';
+import { inspectPdf } from '../../support/pdf.js';
 
 const basePath = process.env.TEXURE_PAGES_BASE_PATH || '/Modern-LaTeX-Editor/';
 const compilerPath = `${basePath}browser-compiler/busytex/`;

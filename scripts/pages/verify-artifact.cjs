@@ -2,14 +2,9 @@
 const fs = require('fs');
 const path = require('path');
 
-const repoRoot = path.resolve(__dirname, '..');
-const distDir = path.join(repoRoot, 'dist');
+const { repoRoot, basePath, distDir } = require('./config.cjs');
 const indexHtmlPath = path.join(distDir, 'index.html');
 const notFoundPath = path.join(distDir, '404.html');
-
-const DEFAULT_BASE_PATH = '/Modern-LaTeX-Editor/';
-const basePathRaw = process.env.BASE_PATH || DEFAULT_BASE_PATH;
-const basePath = basePathRaw.endsWith('/') ? basePathRaw : `${basePathRaw}/`;
 
 const fail = (msg) => {
   console.error(msg);

@@ -21,7 +21,7 @@ const files = {
   'texlive-recommended.js': '4354ad2040462400ca856e595cec970509c95f8d2ac87fb3e06e0e17ffc9033a',
   'versions.txt': '6c7fc394e74e3cc9182c8f689dcb976970fcf9ad594b1749c61e085cf38bedc5',
 };
-const target = path.resolve(__dirname, '../public/browser-compiler/busytex');
+const target = path.resolve(__dirname, '../../public/browser-compiler/busytex');
 
 async function hash(file) {
   const digest = crypto.createHash('sha256');

@@ -11,11 +11,11 @@
     "preview": "vite preview",
     "test": "vitest --run --coverage",
     "test:e2e": "playwright test",
-    "build:pages": "node scripts/prepare-browser-compiler.cjs && node scripts/build-pages.cjs",
-    "prepare:compiler": "node scripts/prepare-browser-compiler.cjs",
+    "build:pages": "node scripts/compiler/prepare-browser-compiler.cjs && node scripts/pages/build.cjs",
+    "prepare:compiler": "node scripts/compiler/prepare-browser-compiler.cjs",
     "test:pages": "playwright test --config playwright.pages.config.js",
-    "verify:pages": "node scripts/verify-pages-artifact.cjs",
-    "preview:pages": "node scripts/preview-pages.cjs"
+    "verify:pages": "node scripts/pages/verify-artifact.cjs",
+    "preview:pages": "node scripts/pages/preview.cjs"
   },
   "dependencies": {
     "katex": "^0.16.21",

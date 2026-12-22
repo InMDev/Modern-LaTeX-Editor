@@ -920,7 +920,7 @@ Indented
 
   it('compileWithWasmLatex supports VITE_WASM_LATEX_MODULE compile API', async () => {
     vi.resetModules();
-    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm-compile.js');
+    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm/wasm-compile.js');
     const { compileWithWasmLatex: compile } = await import('../../src/lib/latex');
     const blob = await compile('\\documentclass{article}\\begin{document}x\\end{document}');
     expect(blob.type).toBe('application/pdf');
@@ -929,7 +929,7 @@ Indented
 
   it('compileWithWasmLatex supports VITE_WASM_LATEX_MODULE PDFTeX API', async () => {
     vi.resetModules();
-    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm-pdftex.js');
+    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm/wasm-pdftex.js');
     const { compileWithWasmLatex: compile } = await import('../../src/lib/latex');
     const blob = await compile('\\documentclass{article}\\begin{document}x\\end{document}');
     expect(blob.type).toBe('application/pdf');
@@ -939,27 +939,27 @@ Indented
 
   it('compileWithWasmLatex surfaces engine issues from configured modules', async () => {
     vi.resetModules();
-    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm-no-api.js');
+    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm/wasm-no-api.js');
     const { compileWithWasmLatex: compileNoApi } = await import('../../src/lib/latex');
     await expect(compileNoApi('x')).rejects.toThrow(/no compatible api found/i);
 
     vi.resetModules();
-    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm-compile-unsupported.js');
+    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm/wasm-compile-unsupported.js');
     const { compileWithWasmLatex: compileUnsupported } = await import('../../src/lib/latex');
     await expect(compileUnsupported('x')).rejects.toThrow(/Unsupported WASM engine output format/i);
 
     vi.resetModules();
-    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm-pdftex-unsupported.js');
+    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm/wasm-pdftex-unsupported.js');
     const { compileWithWasmLatex: compilePdftexUnsupported } = await import('../../src/lib/latex');
     await expect(compilePdftexUnsupported('x')).rejects.toThrow(/Unsupported WASM engine output format/i);
 
     vi.resetModules();
-    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm-compile-throws.js');
+    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm/wasm-compile-throws.js');
     const { compileWithWasmLatex: compileThrows } = await import('../../src/lib/latex');
     await expect(compileThrows('x')).rejects.toThrow(/Boom from engine/i);
 
     vi.resetModules();
-    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm-compile-throws-string.js');
+    vi.stubEnv('VITE_WASM_LATEX_MODULE', '../../tests/fixtures/wasm/wasm-compile-throws-string.js');
     const { compileWithWasmLatex: compileThrowsString } = await import('../../src/lib/latex');
     await expect(compileThrowsString('x')).rejects.toBe('Boom string');
 
