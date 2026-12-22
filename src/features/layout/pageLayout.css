@@ -1,0 +1,49 @@
+.texure-layout-controls {
+  padding: .2rem .75rem;
+  border-bottom: 1px solid #cbd5e1;
+  font: 12px/1.5 system-ui, sans-serif;
+  color: #334155;
+  background: #f8fafc;
+}
+.texure-layout-controls > summary { width: max-content; cursor: pointer; font-weight: 600; }
+.texure-layout-fields { display: flex; flex-wrap: wrap; gap: .4rem .8rem; padding: .3rem 0; }
+.texure-layout-fields label { display: grid; gap: .1rem; }
+.texure-layout-fields input, .texure-layout-fields select {
+  width: 6.5em; border: 1px solid #94a3b8; border-radius: 3px; padding: .12em .3em; background: white;
+}
+.texure-page-stack { width: min(100%, var(--page-width, 8.5in)); margin-inline: auto; }
+.texure-page-ruler {
+  position: relative;
+  margin-bottom: .3rem;
+  height: 30px;
+  width: var(--ruler-width);
+  left: 50%;
+  transform: translateX(-50%);
+  border-bottom: 1px solid #64748b;
+  background:
+    repeating-linear-gradient(to right, #64748b 0 1px, transparent 1px calc(var(--inch) / 4)) left bottom / 100% 4px no-repeat,
+    linear-gradient(to right, #cbd5e1 var(--page-left), white var(--page-left) calc(100% - var(--page-right)), #cbd5e1 0);
+}
+.texure-page-ruler > span { position: absolute; padding-left: 2px; color: #475569; font: 10px/1.4 system-ui, sans-serif; }
+.texure-page-ruler input {
+  appearance: none; position: absolute; bottom: 0; height: 24px; margin: 0;
+  background: transparent; pointer-events: none; outline: none; touch-action: none;
+}
+.texure-page-ruler input::-webkit-slider-thumb {
+  appearance: none; width: 24px; height: 24px; border: 2px solid white; border-radius: 4px;
+  background: #334155; pointer-events: auto; cursor: ew-resize; touch-action: none;
+}
+.texure-page-ruler input::-moz-range-thumb {
+  box-sizing: border-box; width: 24px; height: 24px; border: 2px solid white; border-radius: 4px;
+  background: #334155; pointer-events: auto; cursor: ew-resize; touch-action: none;
+}
+.texure-page-ruler input:focus-visible::-webkit-slider-thumb { outline: 2px solid #2563eb; }
+.texure-page-ruler input:focus-visible::-moz-range-thumb { outline: 2px solid #2563eb; }
+.texure-layout-controls[open] + div .texure-page-ruler + .latex-page::before,
+.texure-page-ruler:focus-within + .latex-page::before {
+  content: "";
+  position: absolute;
+  inset: var(--page-top) var(--page-right) var(--page-bottom) var(--page-left);
+  border: 1px dashed #94a3b8;
+  pointer-events: none;
+}

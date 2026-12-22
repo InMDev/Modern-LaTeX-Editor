@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import katex from 'katex';
 import { DEFAULT_LATEX } from './constants/math';
 import { formatInlineSelection } from './lib/formatInlineSelection';
@@ -14,6 +14,8 @@ import {
 import FootnoteDialog from './features/documents/FootnoteDialog';
 import RibbonToolbar from './features/Toolbar/RibbonToolbar';
 import DropdownMenu from './features/Toolbar/DropdownMenu';
+import { PageLayoutControls, PageRuler, pageStyle } from './features/layout/PageLayoutControls';
+import { readPageLayout, pageLayoutEdit } from './features/layout/pageLayout';
 import LatexSourceEditor from './features/source/LatexSourceEditor';
 import {
   escapeLatex,
@@ -84,6 +86,7 @@ export default function LiveLatexEditor() {
 function Editor({ initialWorkspace }) {
   const draft = initialWorkspace?.draft?.doc;
   const [latexCode, setLatexCode] = useState(draft?.source ?? DEFAULT_LATEX);
+  const pageLayout = useMemo(() => readPageLayout(latexCode), [latexCode]);
   const [htmlContent, setHtmlContent] = useState("");
   const [activeTab, setActiveTab] = useState('both'); 
   const [splitPreviewMode, setSplitPreviewMode] = useState('visual'); // visual | pdf
@@ -96,6 +99,7 @@ function Editor({ initialWorkspace }) {
       return 50;
     }
   });
+  const sourcePaneRef = useRef(null);
   const visualEditorRef = useRef(null);
   const visualScrollRef = useRef(null);
   const lastSource = useRef(null); 
@@ -510,6 +514,39 @@ function Editor({ initialWorkspace }) {
     const after = captureVisualSelection(root);
     h.base = { root, html, selection: after };
     h.group = kind ? { kind, time: now, after } : null;
+  };
+
+  const changePageLayout = (field, value, gesture) => {
+    const source = latexCodeRef.current;
+    const model = source === latexCode ? pageLayout : readPageLayout(source);
+    const edit = pageLayoutEdit(source, model, field, value);
+    if (!edit) return;
+    const { start, end, text } = edit;
+    const next = source.slice(0, start) + text + source.slice(end);
+    if (next === source) return;
+    // A controlled textarea assignment moves its caret to the end. Splice the same range in display coordinates first.
+    const input = sourcePaneRef.current?.querySelector('textarea[aria-label="LaTeX source"]');
+    if (input) {
+      const displayStart = source.slice(0, start).replace(/\r\n/g, '\n').length;
+      const displayEnd = displayStart + source.slice(start, end).replace(/\r\n/g, '\n').length;
+      const direction = input.selectionDirection;
+      input.setRangeText(text.replace(/\r\n?/g, '\n'), displayStart, displayEnd, 'preserve');
+      if (direction === 'backward') input.setSelectionRange(input.selectionStart, input.selectionEnd, direction);
+    }
+    const h = visualHistoryRef.current;
+    if (h.base) {
+      if (!gesture || h.group !== gesture) {
+        h.undo.push({ html: h.base.html, selection: h.base.selection, originalSource: source });
+      }
+      h.redo = [];
+      h.group = gesture || null;
+      h.base = { ...h.base, originalSource: next };
+      trimVisualHistory(h);
+    }
+    lastSource.current = 'visual';
+    latexCodeRef.current = next;
+    setLatexCode(next);
+    setImageOverlayTick(t => t + 1);
   };
 
   // For DOM setup that is part of an already recorded edit, so it must not
@@ -3084,6 +3121,7 @@ function Editor({ initialWorkspace }) {
         {/* LEFT: LaTeX */}
         {(activeTab === 'latex' || activeTab === 'both') && (
           <div
+            ref={sourcePaneRef}
             className={`flex flex-col border-r border-slate-200 bg-slate-900 ${activeTab === 'both' ? 'flex-shrink-0 min-w-0' : 'w-full'}`}
             style={activeTab === 'both' ? { flexBasis: `${splitPct}%` } : undefined}
           >
@@ -3166,9 +3204,12 @@ function Editor({ initialWorkspace }) {
               }}
             />
 
+            <PageLayoutControls model={pageLayout} onChange={changePageLayout} />
+
             {/* Document Surface */}
             <div ref={visualScrollRef} className="flex-1 overflow-y-auto bg-slate-100 p-8">
-              <div className="flex justify-center">
+              <div className="texure-page-stack" style={pageStyle(pageLayout, visualZoom)}>
+                <PageRuler model={pageLayout} onChange={changePageLayout} />
                 <div
                   className="
                     latex-page outline-none
