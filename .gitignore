@@ -14,6 +14,9 @@ dist
 
 # Testing
 coverage
+test-results/
+test-results-pages/
+playwright-report/
 
 # Environment
 .env

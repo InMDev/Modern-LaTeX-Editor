@@ -31,5 +31,18 @@ if (notFoundHtml !== indexHtml) {
   fail('dist/404.html is not identical to dist/index.html (expected SPA fallback).');
 }
 
-console.log(`Pages artifact OK (base=${basePath})`);
+for (const name of ['THIRD-PARTY-COMPILER.txt', 'BUSYTEX-LICENSE.txt']) {
+  const source = path.join(repoRoot, 'public', name);
+  const built = path.join(distDir, name);
+  if (!fs.existsSync(source) || !fs.existsSync(built)) fail(`Missing compiler notice or license: ${name}`);
+  if (!fs.readFileSync(source).equals(fs.readFileSync(built))) fail(`Stale compiler notice or license: ${name}`);
+}
+
+const compilerDir = path.join(distDir, 'browser-compiler', 'busytex');
+for (const name of ['busytex_worker.js', 'busytex_biber.js', 'busytex_pipeline.js', 'busytex.js', 'busytex.wasm', 'texlive-recommended.js', 'texlive-recommended.data', 'versions.txt']) {
+  const file = path.join(compilerDir, name);
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) fail(`Missing browser compiler asset: ${name}`);
+  if (fs.statSync(file).size === 0) fail(`Empty browser compiler asset: ${name}`);
+}
+console.log(`Pages artifact OK (base=${basePath}, browser compiler assets present)`);
 

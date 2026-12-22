@@ -1,0 +1,28 @@
+Texure browser compiler third-party notices
+
+The browser compiler uses TeXlyre-BusyTeX 1.4.1, Copyright (c) 2026
+Fares Abawi. The npm wrapper declares AGPL-3.0-or-later; the build
+NOTICE identifies its modifications as AGPL-3.0. Based on BusyTeX,
+original BusyTeX work is MIT licensed. TeX Live and
+other bundled components, including expat, fontconfig and the Emscripten
+runtime, have their own licenses. The TeX Live Recommended
+dataset lists /texlive/LICENSE.TL and /texlive/LICENSE.CTAN. Individual
+TeX Live packages have their own licenses. See source and license information:
+
+Wrapper 1.4.1 source revision (npm gitHead):
+https://github.com/TeXlyre/texlyre-busytex/tree/3f85c798a3ded8164bc538eaca5bc978b1d73aa0
+Asset release:
+https://github.com/TeXlyre/texlyre-busytex/releases/tag/assets-v1.4.1
+Build and component sources:
+https://github.com/TeXlyre/texlyre-busytex-build/tree/v2026.1.0
+https://github.com/TeXlyre/texlyre-busytex-build/blob/v2026.1.0/NOTICE
+https://github.com/busytex/busytex
+https://github.com/busytex/busytex#license
+https://tug.org/texlive/copying.html
+https://github.com/TeX-Live/texlive-source/tree/tags/texlive-2026.0
+
+Release archive SHA-256:
+4f63731fe4ec9238d877846074ab424350add6f6e956944def389e6752d2c78b
+
+The AGPL-3.0 license text is provided as BUSYTEX-LICENSE.txt.
+This software is provided without warranty, to the extent permitted by law.

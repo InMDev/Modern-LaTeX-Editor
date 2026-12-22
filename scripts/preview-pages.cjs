@@ -51,7 +51,9 @@ function serveFile(res, filePath) {
 }
 
 const server = http.createServer((req, res) => {
-  const url = decodeURIComponent(req.url);
+  let url;
+  try { url = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname); }
+  catch { return send(res, 400, 'Bad request'); }
   if (url === '/') {
     res.writeHead(302, { Location: PREFIX });
     return res.end();
@@ -69,7 +71,10 @@ const server = http.createServer((req, res) => {
     return serveFile(res, p);
   }
 
-  const requestedPath = path.join(ROOT, sub);
+  const requestedPath = path.resolve(ROOT, sub);
+  if (requestedPath !== ROOT && !requestedPath.startsWith(ROOT + path.sep)) {
+    return send(res, 404, 'Not found');
+  }
   fs.stat(requestedPath, (err, stat) => {
     if (!err && stat.isFile()) {
       return serveFile(res, requestedPath);
@@ -82,6 +87,6 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, () => {
-  console.log(`Local Pages preview on http://localhost:${PORT}${PREFIX}`);
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Local Pages preview on http://127.0.0.1:${PORT}${PREFIX}`);
 });

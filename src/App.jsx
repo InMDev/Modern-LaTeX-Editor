@@ -21,9 +21,9 @@ import {
   latexToHtml,
   htmlToLatex,
   summarizeLatexLog,
-  isWasmLatexEngineConfigured,
   compileWithWasmLatex,
 } from './lib/latex';
+import { compileLatexInBrowser, BROWSER_COMPILER_FIRST_LOAD_MB } from './lib/browserCompiler';
 import { sanitizeEditorHtml, maybeSanitizeEditorHtml } from './lib/sanitize';
 import { putImageFile, getImageRecord } from './lib/idb';
 import { inferRequiredPackages, ensureUsePackagesInPreamble } from './lib/preamble';
@@ -32,7 +32,33 @@ import { pickTexFile, readFileText, writeFileText, isOpenFilePickerSupported } f
 // --- ENV FLAGS ---
 // Enable when the env var is the string 'true'.
 const ENABLE_RTEX = import.meta.env.VITE_ENABLE_RTEX === 'true';
-const USE_WASM_LATEX = import.meta.env.VITE_USE_WASM_LATEX === 'true';
+// GitHub Pages is static hosting: there is no /api proxy, so the browser compiler replaces the remote one.
+const STATIC_PAGES = import.meta.env.VITE_STATIC_PAGES === 'true';
+const COMPILER_NOTICE_URL = `${(import.meta.env.BASE_URL || '/').replace(/\/?$/, '/')}THIRD-PARTY-COMPILER.txt`;
+
+const resolveInitialCompilerMode = () => {
+  let stored = null;
+  try { stored = localStorage.getItem('texure.compilerMode'); } catch { /* storage unavailable */ }
+  if (stored === 'local' || stored === 'wasm') return stored;
+  if (!STATIC_PAGES && stored === 'remote') return 'remote';
+  if (stored === 'remote') {
+    try { localStorage.setItem('texure.compilerMode', 'wasm'); } catch { /* storage unavailable */ }
+  }
+  return 'wasm';
+};
+
+const base64ToPdfBlob = (b64) => {
+  const byteChars = atob(b64);
+  const bytes = new Uint8Array(byteChars.length);
+  for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
+  return new Blob([bytes], { type: 'application/pdf' });
+};
+
+const describeBrowserProgress = (p) => {
+  if (p?.phase === 'download') return `Downloading compiler… ${p.percent ?? 0}%`;
+  if (p?.phase === 'compiling') return 'Compiling…';
+  return 'Loading compiler…';
+};
 const ENABLE_PDF_VIEW = false;
 const SHOW_STATUS_BUTTON = false;
 
@@ -88,13 +114,12 @@ export default function LiveLatexEditor() {
   const [imageOverlayRect, setImageOverlayRect] = useState(null);
   const lintTimer = useRef(null);
   const lintReqId = useRef(0);
-  const [compilerMode, setCompilerMode] = useState(() => {
-    try {
-      return localStorage.getItem('texure.compilerMode') || 'remote';
-    } catch {
-      return 'remote';
-    }
-  });
+  const [compilerMode, setCompilerMode] = useState(resolveInitialCompilerMode);
+  const lastBrowserCompileRef = useRef(null);
+  const latexCodeRef = useRef(latexCode);
+  latexCodeRef.current = latexCode;
+  const compilerModeRef = useRef(compilerMode);
+  compilerModeRef.current = compilerMode;
   const [localCompilerUrl, setLocalCompilerUrl] = useState(() => {
     try {
       return localStorage.getItem('texure.localCompilerUrl') || 'http://localhost:5001';
@@ -2030,27 +2055,53 @@ export default function LiveLatexEditor() {
     return '';
   };
 
-  // Compile LaTeX for diagnostics (background)
+  const formatBrowserCompileError = (e) => {
+    const message = String(e?.message || e || 'Browser compilation failed.');
+    return e?.log ? `${message}\n\n${e.log}` : message;
+  };
+
+  // Every browser compile (export, preview, log) goes through here. Jobs run one at a time, so the last one to
+  // finish is the newest; status is only shown when it still matches the editor source.
+  const compileInBrowserAndRecord = async (source, { shouldRun } = {}) => {
+    const isCurrentSource = () =>
+      compilerModeRef.current === 'wasm' && source === normalizeLatexForPdfPreview(latexCodeRef.current);
+    const record = (ok, log, summary) => {
+      lastBrowserCompileRef.current = { source, ok, log };
+      if (!isCurrentSource()) return;
+      setCompileStatus(ok ? 'success' : 'error');
+      setCompileSummary(summary);
+      setLogText(log);
+    };
+    try {
+      const { pdf, log } = await compileLatexInBrowser(source, {
+        shouldRun,
+        onProgress: (p) => {
+          if (!isCurrentSource()) return;
+          setCompileStatus('checking');
+          setCompileSummary(describeBrowserProgress(p));
+        },
+      });
+      const text = log || 'Compiled successfully.';
+      record(true, text, 'Compiled successfully');
+      return { blob: pdf, log: text };
+    } catch (e) {
+      if (e?.reason === 'superseded') throw e;
+      const text = formatBrowserCompileError(e);
+      record(false, text, summarizeLatexLog(e?.log || '') || 'Compilation failed');
+      const err = new Error(text);
+      err.reason = e?.reason;
+      throw err;
+    }
+  };
+
   const compileForDiagnostics = async (code, currentId) => {
-    // Prefer WASM in-browser diagnostics if enabled
-    if (compilerMode === 'wasm' || (compilerMode === 'remote' && USE_WASM_LATEX)) {
+    if (compilerMode === 'wasm') {
       try {
-        const blob = await compileWithWasmLatex(code);
-        if (currentId !== lintReqId.current) return;
-        if (blob && blob.size > 0) {
-          setCompileStatus('success');
-          setCompileSummary('Compiled successfully');
-          setLogText('Compiled successfully (in-browser WASM).');
-          return;
-        }
-        // If no blob, fall through to other methods
-      } catch (e) {
-        if (currentId !== lintReqId.current) return;
-        setCompileStatus('error');
-        setCompileSummary('Compilation failed');
-        setLogText(`WASM compiler error. ${String(e?.message || e)}`);
-        return;
-      }
+        await compileInBrowserAndRecord(normalizeLatexForPdfPreview(code), {
+          shouldRun: () => currentId === lintReqId.current,
+        });
+      } catch { /* outcome already recorded in the log */ }
+      return;
     }
 
     if (compilerMode === 'local') {
@@ -2080,7 +2131,7 @@ export default function LiveLatexEditor() {
         if (currentId !== lintReqId.current) return;
         setCompileStatus('error');
         setCompileSummary('Local compiler offline');
-        setLogText(`Failed to contact local compiler at ${localCompilerUrl}.\n\nEnsure your local compiler helper is running:\n  node scripts/local-compiler.js\n\nError details: ${String(e)}`);
+        setLogText(`Failed to contact local compiler at ${localCompilerUrl}.\n\nEnsure a secured local compiler helper is running. The bundled scripts/local-compiler.js is not sandboxed and must not be run without restricting and securing it.\n\nError details: ${String(e)}`);
       }
       return;
     }
@@ -2088,7 +2139,7 @@ export default function LiveLatexEditor() {
     if (!ENABLE_RTEX) {
       setCompileStatus('idle');
       setCompileSummary('Diagnostics unavailable');
-      setLogText('Compiler diagnostics are disabled or unavailable.\n\nTo enable diagnostics, you can:\n1. Choose "Local Compiler" in File -> Settings and start the local helper: node scripts/local-compiler.js\n2. Enable VITE_USE_WASM_LATEX or VITE_ENABLE_RTEX in your .env.local configuration file.');
+      setLogText('Compiler diagnostics are disabled or unavailable.\n\nTo enable diagnostics, you can:\n1. Choose "In-Browser WASM" in File -> Settings and open Logs to compile in your browser.\n2. Choose "Local Compiler" in File -> Settings and use a secured local compiler helper.\n3. Enable VITE_ENABLE_RTEX in your .env.local configuration file.');
       return;
     }
     try {
@@ -2119,9 +2170,19 @@ export default function LiveLatexEditor() {
     }
   };
 
-  // Debounced background diagnostics whenever LaTeX changes
+  // Debounced background diagnostics whenever LaTeX changes. The browser compiler is excluded:
+  // its first use is a large download, so it only runs when the user exports, previews or opens Logs.
   useEffect(() => {
     if (lintTimer.current) clearTimeout(lintTimer.current);
+    if (compilerMode === 'wasm') {
+      ++lintReqId.current;
+      const last = lastBrowserCompileRef.current;
+      if (!last || last.source !== normalizeLatexForPdfPreview(latexCode)) {
+        setCompileStatus('idle');
+        setCompileSummary('');
+      }
+      return undefined;
+    }
     lintTimer.current = setTimeout(() => {
       const id = ++lintReqId.current;
       setCompileStatus('checking');
@@ -2132,11 +2193,23 @@ export default function LiveLatexEditor() {
     return () => {
       if (lintTimer.current) clearTimeout(lintTimer.current);
     };
-  }, [latexCode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [latexCode, compilerMode]);
 
-  // Compile LaTeX remotely and show compiler diagnostics/log
   const showCompileLog = async () => {
     setLogOpen(true);
+    if (compilerMode === 'wasm') {
+      const last = lastBrowserCompileRef.current;
+      if (last && last.source === normalizeLatexForPdfPreview(latexCode)) {
+        setLogText(last.log);
+        return;
+      }
+      setLogLoading(true);
+      const id = ++lintReqId.current;
+      await compileForDiagnostics(latexCode, id);
+      setLogLoading(false);
+      return;
+    }
     // If we already have a log from background checking, don't recompile.
     if (!logText) {
       setLogLoading(true);
@@ -2249,34 +2322,34 @@ export default function LiveLatexEditor() {
     return out;
   };
 
-  const compileLatexToPdfBlobForPreview = async (latex, { timeoutMs = 25000 } = {}) => {
+  // Single compile path shared by export, PDF preview and the log for every compiler mode.
+  const compileLatexToPdf = async (latex, { timeoutMs = 25000, shouldRun } = {}) => {
     const code = String(latex || '');
 
-    // Prefer in-browser WASM compile when available.
-    if ((compilerMode === 'wasm' || (compilerMode === 'remote' && USE_WASM_LATEX)) && isWasmLatexEngineConfigured()) {
-      const blob = await compileWithWasmLatex(code);
-      if (blob && blob.size > 0) return blob;
+    if (compilerMode === 'wasm') {
+      return compileInBrowserAndRecord(code, { shouldRun });
     }
 
     if (compilerMode === 'local') {
       const url = localCompilerUrl || 'http://localhost:5001';
       const cleanUrl = url.endsWith('/compile') || url.endsWith('/api/v2') ? url : `${url.replace(/\/+$/, '')}/compile`;
-      const r = await fetchWithTimeout(
-        cleanUrl,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code }),
-        },
-        timeoutMs
-      );
+      let r;
+      try {
+        r = await fetchWithTimeout(
+          cleanUrl,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code }),
+          },
+          timeoutMs
+        );
+      } catch (e) {
+        throw new Error(`Failed to contact local compiler at ${url}.\n\nEnsure a secured local compiler helper is running. The bundled scripts/local-compiler.js is not sandboxed and must not be run without restricting and securing it.\n\nError details: ${String(e)}`);
+      }
       const data = await readJSONSafe(r);
       if (data?.status === 'success' && data?.result) {
-        const byteChars = atob(data.result);
-        const byteNumbers = new Array(byteChars.length);
-        for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
-        const byteArray = new Uint8Array(byteNumbers);
-        return new Blob([byteArray], { type: 'application/pdf' });
+        return { blob: base64ToPdfBlob(data.result), log: data?.log || '' };
       }
       const log = data?.log || data?.error || data?.message || 'Local compiler returned an error.';
       throw new Error(`Local compiler failed:\n\n${log}`);
@@ -2292,7 +2365,7 @@ export default function LiveLatexEditor() {
       );
       if (res.ok && res.headers.get('content-type')?.includes('pdf')) {
         const blob = await res.blob();
-        if (blob && blob.size > 0) return blob;
+        if (blob && blob.size > 0) return { blob, log: '' };
       }
       latexonlineLog = await res.text().catch(() => '');
     } catch (e) {
@@ -2303,7 +2376,7 @@ export default function LiveLatexEditor() {
     if (!ENABLE_RTEX) {
       throw new Error(
         latexonlineLog ||
-          'latexonline.cc failed and fallback compiler (RTeX) is disabled. You can configure a local compiler in File -> Settings, enable VITE_ENABLE_RTEX, or configure in-browser WASM.'
+          'latexonline.cc failed and fallback compiler (RTeX) is disabled. You can choose the in-browser or local compiler in File -> Settings, or enable VITE_ENABLE_RTEX.'
       );
     }
 
@@ -2318,11 +2391,7 @@ export default function LiveLatexEditor() {
     );
     const data = await readJSONSafe(r);
     if (data?.status === 'success' && data?.result) {
-      const byteChars = atob(data.result);
-      const byteNumbers = new Array(byteChars.length);
-      for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
-      const byteArray = new Uint8Array(byteNumbers);
-      return new Blob([byteArray], { type: 'application/pdf' });
+      return { blob: base64ToPdfBlob(data.result), log: data?.log || '' };
     }
     const log = data?.log || data?.error || data?.message || 'Unknown compilation error';
     throw new Error(log);
@@ -2337,7 +2406,7 @@ export default function LiveLatexEditor() {
     setPdfStatus('compiling');
     setPdfError('');
     try {
-      const blob = await compileLatexToPdfBlobForPreview(exportLatex);
+      const { blob } = await compileLatexToPdf(exportLatex, { shouldRun: () => reqId === pdfReqIdRef.current });
       if (reqId !== pdfReqIdRef.current) return;
       if (!blob || blob.size <= 0) throw new Error('Compiler returned an empty PDF.');
       const nextUrl = URL.createObjectURL(blob);
@@ -2345,7 +2414,10 @@ export default function LiveLatexEditor() {
       pdfLastCodeRef.current = exportLatex;
       setPdfStatus('success');
     } catch (e) {
-      if (reqId !== pdfReqIdRef.current) return;
+      if (reqId !== pdfReqIdRef.current || e?.reason === 'superseded') return;
+      // A PDF from older source must not stay on screen next to an error for the current source.
+      setPdfUrl('');
+      pdfLastCodeRef.current = '';
       setPdfStatus('error');
       setPdfError(String(e?.message || e || 'PDF compilation failed.'));
     }
@@ -2363,6 +2435,15 @@ export default function LiveLatexEditor() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [latexCode, isPdfPreviewVisible, pdfAutoRefresh]);
+
+  useEffect(() => {
+    // A preview compiled by the previous compiler must not be presented as this compiler's output.
+    ++pdfReqIdRef.current;
+    setPdfUrl('');
+    pdfLastCodeRef.current = '';
+    setPdfStatus('idle');
+    setPdfError('');
+  }, [compilerMode]);
 
   useEffect(() => {
     if (!isPdfPreviewVisible) return;
@@ -2418,112 +2499,7 @@ export default function LiveLatexEditor() {
     if (exporting) return;
     setExporting(true);
 
-    const escapeHtmlText = (text) => {
-      return String(text)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    };
-
-    const exportViaBrowserPrint = ({ html, title }) => {
-      try {
-        const win = window.open('', '_blank');
-        if (!win) {
-          // Pop-up blocked: fall back to printing the current page.
-          window.print();
-          return;
-        }
-
-        const stylesheetLinks = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
-          .map((l) => l.href)
-          .filter(Boolean)
-          .map((href) => `<link rel="stylesheet" href="${href}">`)
-          .join('\n');
-
-        const doc = `<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <base href="${escapeHtmlText(document.baseURI)}" />
-    <title>${escapeHtmlText(title || 'document')}</title>
-    ${stylesheetLinks}
-    <style>
-      body { margin: 0; background: white; }
-      .texure-print-shell { min-height: 100vh; background: rgb(241 245 249); padding: 32px; }
-      @media print {
-        .texure-print-shell { background: white !important; padding: 0 !important; }
-        .latex-page { box-shadow: none !important; border: none !important; }
-      }
-    </style>
-  </head>
-  <body>
-    <div class="texure-print-shell">
-      <div class="flex justify-center">
-        <div class="latex-page outline-none prose prose-slate max-w-none prose-h1:text-3xl prose-h1:font-bold prose-h1:mt-6 prose-h1:mb-4 prose-h2:text-2xl prose-h2:font-semibold prose-h2:mt-5 prose-h2:mb-3 prose-h3:text-xl prose-h3:font-medium prose-h3:mt-4 prose-h3:mb-2 prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-a:text-blue-600 prose-a:underline prose-img:rounded-md prose-pre:bg-slate-100 prose-pre:text-slate-800 prose-pre:border prose-pre:border-slate-200 latex-render-visual-editor">
-          ${html || ''}
-        </div>
-      </div>
-    </div>
-    <script>
-      window.onload = () => {
-        setTimeout(() => {
-          try { window.focus(); } catch (e) {}
-          try { window.print(); } catch (e) {}
-        }, 150);
-      };
-      window.onafterprint = () => {
-        try { window.close(); } catch (e) {}
-      };
-    </script>
-  </body>
-</html>`;
-
-        win.document.open();
-        win.document.write(doc);
-        win.document.close();
-      } catch (e) {
-        console.warn('Print fallback failed', e);
-        try {
-          window.print();
-        } catch (_) { /* ignore */ }
-      }
-    };
-
-    const normalizeLatexForExport = (input) => {
-      let out = String(input || '');
-
-      // Avoid xcolor errors when "transparent" is accidentally used as a color name.
-      out = out.replace(/\\colorbox\{transparent\}\{([^}]*)\}/gi, '$1');
-      out = out.replace(/\\textcolor\{transparent\}\{([^}]*)\}/gi, '$1');
-
-      // Convert minted to listings to avoid pygmentize/shell-escape requirements on remote compilers.
-      out = out.replace(/\\begin\{minted\}(?:\[[^\]]*\])?\{([^}]*)\}([\s\S]*?)\\end\{minted\}/g, (_, lang, body) => {
-        const code = String(body || '').replace(/^\n/, '').replace(/\n$/, '');
-        const safeLang = String(lang || '').trim();
-        const opt = safeLang ? `[language=${safeLang}]` : '';
-        return `\\begin{lstlisting}${opt}\n${code}\n\\end{lstlisting}`;
-      });
-      out = out.replace(/\\mintinline(?:\[[^\]]*\])?\{([^}]*)\}([^\s])([\s\S]*?)\2/g, (_, _lang, _delim, code) => {
-        return `\\texttt{${escapeLatex(String(code || ''))}}`;
-      });
-      out = out.replace(/\\mintinline(?:\[[^\]]*\])?\{([^}]*)\}\{([\s\S]*?)\}/g, (_, _lang, code) => {
-        return `\\texttt{${escapeLatex(String(code || ''))}}`;
-      });
-      out = out.replace(/^\s*\\usepackage(?:\[[^\]]*\])?\{minted\}\s*$/gmi, '');
-
-      if (/\\begin\{lstlisting\}/.test(out) && !/\\usepackage(?:\[[^\]]*\])?\{listings\}/.test(out)) {
-        const insertPoint = out.indexOf('\\begin{document}');
-        if (insertPoint !== -1) {
-          out = out.slice(0, insertPoint) + '\\usepackage{listings}\n' + out.slice(insertPoint);
-        }
-      }
-
-      return out;
-    };
-
-    const exportLatex = normalizeLatexForExport(latexCode);
+    const exportLatex = normalizeLatexForPdfPreview(latexCode);
 
     // 1) Generate filename primarily from \title, fallback to 'document'
     const titleMatch = exportLatex.match(/\\title\{([^}]*)\}/);
@@ -2540,123 +2516,19 @@ export default function LiveLatexEditor() {
       a.remove();
     };
 
-    // ATTEMPT 0: In-browser WASM engine (optional, if enabled)
-    if (compilerMode === 'wasm' || (compilerMode === 'remote' && USE_WASM_LATEX)) {
-      // GitHub Pages is static: if no engine is configured, use print-to-PDF fallback.
-      if (!isWasmLatexEngineConfigured()) {
-        setLogText('No in-browser LaTeX engine configured. Using browser print-to-PDF fallback instead.');
-        exportViaBrowserPrint({ html: htmlContent, title: filename.replace(/\.pdf$/i, '') });
-        setExporting(false);
-        return;
-      }
-      try {
-        const blob = await compileWithWasmLatex(exportLatex);
-        if (blob && blob.size > 0) {
-          triggerDownload(blob);
-          setExporting(false);
-          return;
-        }
-        // If no blob when WASM is required, stop here on Pages.
-        alert('WASM LaTeX engine did not return a PDF. Ensure a browser LaTeX engine is configured.');
-        setExporting(false);
-        return;
-      } catch (e) {
-        console.warn('WASM LaTeX compile failed', e);
-        const msg = String(e?.message || e || '');
-        if (/no wasm latex engine configured|configured wasm module not found/i.test(msg)) {
-          setLogText(`${msg}\n\nUsing browser print-to-PDF fallback instead.`);
-          exportViaBrowserPrint({ html: htmlContent, title: filename.replace(/\.pdf$/i, '') });
-          setExporting(false);
-          return;
-        }
-        // On static hosting (GitHub Pages), do not fall back to /api services that don’t exist.
-        setCompileStatus('error');
-        setCompileSummary('Compilation failed');
-        setLogText(msg || 'WASM LaTeX compile failed.');
-        alert('Export failed. Check the logs for details.');
-        setExporting(false);
-        return;
-      }
-    }
-
-    if (compilerMode === 'local') {
-      try {
-        const blob = await compileLatexToPdfBlobForPreview(exportLatex);
-        if (blob && blob.size > 0) {
-          triggerDownload(blob);
-          setExporting(false);
-          return;
-        }
-        throw new Error('Local compiler did not return a PDF.');
-      } catch (e) {
-        console.error('Local export compile failed', e);
-        setCompileStatus('error');
-        setCompileSummary('Compilation failed');
-        const msg = String(e?.message || e || '');
-        setLogText(msg);
-        setLogOpen(true);
-        alert('Export failed. Check the logs for details.');
-      } finally {
-        setExporting(false);
-      }
-      return;
-    }
-
-    // ATTEMPT 1: latexonline.cc via proxy (remote mode)
-    let latexonlineErrorLog = null;
     try {
-      const res = await fetchWithTimeout(`/api/latexonline/compile?text=${encodeURIComponent(exportLatex)}`, { method: 'GET' }, 15000);
-      if (res.ok && res.headers.get('content-type')?.includes('pdf')) {
-        const blob = await res.blob();
-        triggerDownload(blob);
-        setExporting(false);
-        return;
-      }
-      try {
-        latexonlineErrorLog = await res.text();
-      } catch (_) { /* ignore */ }
-      console.warn('LatexOnline failed, switching to fallback...', latexonlineErrorLog ? latexonlineErrorLog.slice(0, 400) : '');
+      const { blob } = await compileLatexToPdf(exportLatex, { timeoutMs: 20000 });
+      if (!blob || blob.size <= 0) throw new Error('Compiler did not return a PDF.');
+      triggerDownload(blob);
     } catch (e) {
-      console.warn('LatexOnline network error', e);
-    }
-
-    // ATTEMPT 2: rtex.probably.rocks via proxy (only if enabled)
-    try {
-      if (ENABLE_RTEX) {
-        const r = await fetchWithTimeout('/api/rtex/api/v2', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: exportLatex, format: 'pdf' })
-        }, 20000);
-        const data = await readJSONSafe(r);
-
-        if (data?.status === 'success' && data?.result) {
-          const byteChars = atob(data.result);
-          const byteNumbers = new Array(byteChars.length);
-          for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
-          const byteArray = new Uint8Array(byteNumbers);
-          const blob = new Blob([byteArray], { type: 'application/pdf' });
-          triggerDownload(blob);
-        } else {
-          setCompileStatus('error');
-          const log = data?.log || data?.error || data?.message || 'Unknown compilation error';
-          setCompileSummary('Compilation failed');
-          setLogText(log);
-          setLogOpen(true);
-          alert('Compilation failed. Check the logs for details.');
-        }
-      } else {
-        // RTeX disabled: surface LatexOnline failure details instead of generic message
+      console.error('PDF export failed', e);
+      if (compilerMode !== 'wasm') {
         setCompileStatus('error');
-        setCompileSummary('Compilation failed');
-        setLogText(latexonlineErrorLog || 'latexonline.cc failed and fallback compiler (RTeX) is disabled. You can run your own local compiler (select "Local Compiler" in File -> Settings) or enable VITE_ENABLE_RTEX/configure in-browser WASM in your .env.local file.');
-        setLogOpen(true);
-        alert('Export failed. Check the logs for details.');
-        return;
+        setCompileSummary(summarizeLatexLog(String(e?.message || '')) || 'Compilation failed');
+        setLogText(String(e?.message || e || 'PDF export failed.'));
       }
-    } catch (e) {
-      console.error(e);
-      alert('Export failed: Could not reach compiler services.');
+      setLogOpen(true);
+      alert('Export failed. Check the logs for details.');
     } finally {
       setExporting(false);
     }
@@ -2687,6 +2559,11 @@ export default function LiveLatexEditor() {
               <h1 className="font-semibold text-[15px] leading-tight truncate">{docName}</h1>
               {saving && <span className="text-[11px] text-slate-500">Saving…</span>}
             </div>
+            {exporting && (
+              <div role="status" className="text-xs text-slate-500">
+                {compilerMode === 'wasm' && compileStatus === 'checking' ? compileSummary : 'Exporting PDF…'}
+              </div>
+            )}
             <div className="mt-0.5 flex items-center gap-1">
               <DropdownMenu
                 label="File"
@@ -3279,7 +3156,7 @@ export default function LiveLatexEditor() {
           </div>
           <div className="p-3 overflow-auto">
             {logLoading ? (
-              <div className="text-xs text-slate-500">Fetching log…</div>
+              <div className="text-xs text-slate-500">{compilerMode === 'wasm' ? compileSummary || 'Compiling…' : 'Fetching log…'}</div>
             ) : (
               <pre className="text-xs leading-relaxed whitespace-pre-wrap break-words bg-slate-50 border border-slate-200 rounded p-3 text-slate-800">
 {logText}
@@ -3320,17 +3197,20 @@ export default function LiveLatexEditor() {
                   <input
                     type="radio"
                     name="compilerMode"
-                    value="remote"
-                    checked={compilerMode === 'remote'}
+                    value="wasm"
+                    checked={compilerMode === 'wasm'}
                     onChange={() => {
-                      setCompilerMode('remote');
-                      try { localStorage.setItem('texure.compilerMode', 'remote'); } catch (e) {}
+                      setCompilerMode('wasm');
+                      try { localStorage.setItem('texure.compilerMode', 'wasm'); } catch (e) {}
                     }}
                     className="mt-0.5"
                   />
                   <div>
-                    <span className="font-medium text-slate-800">Remote Server (latexonline.cc / RTEX)</span>
-                    <p className="text-xs text-slate-500 mt-0.5">Use public compilers. High compatibility, but requires internet and subject to server availability/throttling.</p>
+                    <span className="font-medium text-slate-800">In-Browser WASM (Experimental)</span>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Compiles with pdfLaTeX (BusyTeX, TeX Live recommended) in a Web Worker; the browser compiler does not send your source to a compilation service. The first compile downloads about {BROWSER_COMPILER_FIRST_LOAD_MB} MB, which the browser then caches. Nothing is downloaded until you export, preview or open Logs. BibTeX, Biber and packages outside TeX Live recommended are not available.{' '}
+                      <a href={COMPILER_NOTICE_URL} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Licenses and source</a>
+                    </p>
                   </div>
                 </label>
 
@@ -3348,27 +3228,29 @@ export default function LiveLatexEditor() {
                   />
                   <div>
                     <span className="font-medium text-slate-800">Local Compiler (localhost)</span>
-                    <p className="text-xs text-slate-500 mt-0.5">Use your machine's local TeX distribution (MacTeX/TeX Live/MiKTeX) via a local helper server.</p>
+                    <p className="text-xs text-slate-500 mt-0.5">Use your machine's local TeX distribution via a helper server. The bundled helper is not sandboxed and can be accessed by other websites; do not run it without restricting and securing it.</p>
                   </div>
                 </label>
 
-                <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="compilerMode"
-                    value="wasm"
-                    checked={compilerMode === 'wasm'}
-                    onChange={() => {
-                      setCompilerMode('wasm');
-                      try { localStorage.setItem('texure.compilerMode', 'wasm'); } catch (e) {}
-                    }}
-                    className="mt-0.5"
-                  />
-                  <div>
-                    <span className="font-medium text-slate-800">In-Browser WASM (Experimental)</span>
-                    <p className="text-xs text-slate-500 mt-0.5">Compile in-browser. Requires configuring a WASM TeX engine package.</p>
-                  </div>
-                </label>
+                {!STATIC_PAGES && (
+                  <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="compilerMode"
+                      value="remote"
+                      checked={compilerMode === 'remote'}
+                      onChange={() => {
+                        setCompilerMode('remote');
+                        try { localStorage.setItem('texure.compilerMode', 'remote'); } catch (e) {}
+                      }}
+                      className="mt-0.5"
+                    />
+                    <div>
+                      <span className="font-medium text-slate-800">Remote Server (latexonline.cc / RTEX)</span>
+                      <p className="text-xs text-slate-500 mt-0.5">Sends your source to public compilers through the dev server's /api proxy. Requires internet and is subject to server availability and throttling.</p>
+                    </div>
+                  </label>
+                )}
               </div>
             </div>
 
@@ -3387,12 +3269,7 @@ export default function LiveLatexEditor() {
                   className="px-3 py-1.5 text-xs rounded border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200 font-mono w-full"
                 />
                 <div className="text-[10px] leading-relaxed text-slate-500 mt-1">
-                  💡 <strong>Setup Instructions:</strong>
-                  <ol className="list-decimal list-inside mt-1 flex flex-col gap-0.5">
-                    <li>Ensure you have Node.js and a LaTeX distribution (like TeX Live) installed.</li>
-                    <li>Run the helper server in your terminal:<br/><code className="bg-slate-200 px-1 py-0.5 rounded font-mono text-[9px]">node scripts/local-compiler.js</code></li>
-                    <li>Make sure the server URL matches the input field above.</li>
-                  </ol>
+                  Use a secured helper and enter its URL above. The bundled helper accepts unauthenticated requests from any origin and runs LaTeX without a sandbox. Do not run it until those risks are addressed.
                 </div>
               </div>
             )}

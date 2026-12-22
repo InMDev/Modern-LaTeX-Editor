@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: pages
+  group: pages-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -29,19 +29,47 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Run unit, integration, and property tests
+        run: npm test
+
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Cache pinned browser compiler assets
+        uses: actions/cache@v4
+        with:
+          path: public/browser-compiler/
+          key: busytex-assets-v1.4.1-4f63731fe4ec9238d877846074ab424350add6f6e956944def389e6752d2c78b
+
+      - name: Run editor journeys and real local PDF export
+        run: npm run test:e2e
+
       - name: Build (Vite) for GitHub Pages
         env:
           BASE_PATH: /Modern-LaTeX-Editor/
-          VITE_USE_WASM_LATEX: 'true'
           VITE_ENABLE_RTEX: 'false'
-          # Optional: configure an in-browser WASM LaTeX engine module for true compilation.
-          # VITE_WASM_LATEX_MODULE: /wasm/your-wasm-engine.js
         run: npm run build:pages
 
       - name: Verify Pages artifact
         env:
           BASE_PATH: /Modern-LaTeX-Editor/
         run: npm run verify:pages
+
+      - name: Test real PDF compilation from the Pages artifact
+        env:
+          BASE_PATH: /Modern-LaTeX-Editor/
+        run: npm run test:pages
+
+      - name: Preserve browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-verification
+          path: |
+            test-results/
+            test-results-pages/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Setup Pages
         if: github.event_name != 'pull_request'
@@ -54,6 +82,9 @@ jobs:
           path: dist
 
   deploy:
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

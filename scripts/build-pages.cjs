@@ -10,7 +10,7 @@ const DEFAULT_BASE_PATH = '/Modern-LaTeX-Editor/';
 const basePathRaw = process.env.BASE_PATH || DEFAULT_BASE_PATH;
 const basePath = basePathRaw.endsWith('/') ? basePathRaw : `${basePathRaw}/`;
 
-const env = { ...process.env, BASE_PATH: basePath };
+const env = { ...process.env, BASE_PATH: basePath, VITE_STATIC_PAGES: 'true' };
 
 const run = (cmd, args, options = {}) =>
   new Promise((resolve) => {

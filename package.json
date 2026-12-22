@@ -4,11 +4,16 @@
   "version": "0.0.1",
   "type": "module",
   "scripts": {
+    "predev": "npm run prepare:compiler",
     "dev": "vite",
+    "prebuild": "npm run prepare:compiler",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest --run --coverage",
-    "build:pages": "node scripts/build-pages.cjs",
+    "test:e2e": "playwright test",
+    "build:pages": "node scripts/prepare-browser-compiler.cjs && node scripts/build-pages.cjs",
+    "prepare:compiler": "node scripts/prepare-browser-compiler.cjs",
+    "test:pages": "playwright test --config playwright.pages.config.js",
     "verify:pages": "node scripts/verify-pages-artifact.cjs",
     "preview:pages": "node scripts/preview-pages.cjs"
   },
@@ -16,15 +21,18 @@
     "katex": "^0.16.21",
     "lucide-react": "^0.453.0",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react-dom": "^18.2.0",
+    "texlyre-busytex": "1.4.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/typography": "^0.5.10",
     "@testing-library/dom": "^9.3.3",
     "@testing-library/react": "^14.2.1",
     "@vitejs/plugin-react": "^4.2.0",
     "@vitest/coverage-v8": "^4.0.16",
     "autoprefixer": "^10.4.16",
+    "fast-check": "^4.11.1",
     "jsdom": "^27.4.0",
     "postcss": "^8.4.35",
     "tailwindcss": "^3.4.1",

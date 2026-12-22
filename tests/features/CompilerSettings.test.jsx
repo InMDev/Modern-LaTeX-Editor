@@ -2,6 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import LiveLatexEditor from '../../src/App.jsx';
+import { compileLatexInBrowser } from '../../src/lib/browserCompiler';
+
+vi.mock('../../src/lib/browserCompiler', () => ({
+  compileLatexInBrowser: vi.fn(),
+  BROWSER_COMPILER_FIRST_LOAD_MB: 238,
+}));
 
 // Mock getSelection
 global.window.getSelection = () => ({
@@ -48,7 +54,8 @@ describe('CompilerSettings Integration', () => {
     // Verify default state
     const remoteRadio = screen.getByLabelText(/Remote Server/i);
     const localRadio = screen.getByLabelText(/Local Compiler/i);
-    expect(remoteRadio.checked).toBe(true);
+    expect(screen.getByLabelText(/In-Browser WASM/i).checked).toBe(true);
+    expect(remoteRadio.checked).toBe(false);
     expect(localRadio.checked).toBe(false);
 
     // Select Local Compiler
@@ -112,6 +119,26 @@ describe('CompilerSettings Integration', () => {
     });
   });
 
+  it('shows browser compiler download progress while exporting', async () => {
+    localStorage.setItem('texure.compilerMode', 'wasm');
+    let finish;
+    compileLatexInBrowser.mockImplementation((_source, { onProgress }) => {
+      onProgress({ phase: 'download', percent: 42 });
+      return new Promise((resolve) => { finish = resolve; });
+    });
+    global.URL.createObjectURL = vi.fn(() => 'blob:mock-pdf');
+    global.URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    render(<LiveLatexEditor />);
+    fireEvent.click(screen.getByRole('button', { name: /file/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /export pdf/i }));
+    expect((await screen.findByRole('status')).textContent).toBe('Downloading compiler… 42%');
+    finish({ pdf: new Blob(['%PDF-']), log: 'Success' });
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    click.mockRestore();
+  });
+
   it('displays instructions when local compiler connection fails', async () => {
     localStorage.setItem('texure.compilerMode', 'local');
     localStorage.setItem('texure.localCompilerUrl', 'http://localhost:5001');
@@ -129,7 +156,7 @@ describe('CompilerSettings Integration', () => {
 
     await waitFor(() => {
       expect(screen.getByText('LaTeX Compiler Log')).toBeTruthy();
-      expect(screen.getByText(/node scripts\/local-compiler.js/i)).toBeTruthy();
+      expect(screen.getByText(/bundled scripts\/local-compiler.js is not sandboxed/i)).toBeTruthy();
       expect(screen.getByText(/Failed to contact local compiler/i)).toBeTruthy();
     });
   });
