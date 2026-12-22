@@ -1,5 +1,6 @@
 import { escapeLatex, splitLatexDocument } from '../../lib/latex';
 import { CODE_ENVIRONMENT_RE, listingOptions, parseListing } from '../../lib/codeBlock';
+import { mapCustomLatex } from '../../lib/customLatex';
 import { ensureListingPreamble } from '../../lib/preamble';
 
 const normalizeProse = (out) => {
@@ -30,8 +31,7 @@ const normalizeProse = (out) => {
   return out;
 };
 
-export const normalizeLatexForPdf = (input) => {
-  const source = String(input || '');
+const normalizeListings = (source) => {
   let out = '';
   let offset = 0;
   for (const match of source.matchAll(CODE_ENVIRONMENT_RE)) {
@@ -53,6 +53,22 @@ export const normalizeLatexForPdf = (input) => {
     offset = match.index + match[0].length;
   }
   out += normalizeProse(source.slice(offset));
+  return out;
+};
+
+export const normalizeLatexForPdf = (input) => {
+  const source = String(input || '');
+  const document = splitLatexDocument(source);
+  const parts = [];
+  let longest = 0;
+  for (const run of source.matchAll(/\uE002+/g)) longest = Math.max(longest, run[0].length);
+  const prefix = `\uE003${'\uE002'.repeat(longest + 1)}\uE003`;
+  const masked = mapCustomLatex(document.body, (prose) => prose, (custom) => {
+    parts.push(custom);
+    return `${prefix}${parts.length - 1}${prefix}`;
+  });
+  const normalized = normalizeListings(document.preamble + masked + document.end);
+  const out = parts.length ? normalized.replace(new RegExp(prefix + '(\\d+)' + prefix, 'g'), (_, id) => parts[id]) : normalized;
   if (!out.includes('\\begin{lstlisting}')) return out;
   const { preamble, body, end } = splitLatexDocument(out);
   return preamble ? ensureListingPreamble(preamble, body) + body + end : out;

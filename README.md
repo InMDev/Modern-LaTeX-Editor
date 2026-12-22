@@ -26,6 +26,20 @@ npm run build
 npm run preview
 ```
 
+## Paste a spreadsheet table
+
+Copy a rectangular range from a spreadsheet and paste it into the visual editor. Texure imports the displayed cell text and writes a standard LaTeX `tabular`. Tab and Shift+Tab move between cells. At either edge they return to the document. Rectangular tab-separated text works too. A single column needs spreadsheet HTML to distinguish it from ordinary multiline prose. The imported grid stores literal values, including percent signs, ampersands, and multiline cells.
+
+## Edit custom LaTeX
+
+When the visual editor encounters a custom command or environment, it shows a source field in place. Click it or tab to it to edit the LaTeX directly. Formatting another paragraph leaves the contents of the field intact, including nested commands, comments, and line breaks. The compiler receives the command itself, so its definition or package must be available in the document.
+
+The editor recognizes ordinary LaTeX control words with braced or optional arguments and named environments. For TeX with custom category codes or macros with unbraced, delimited parameters, use Source view.
+
+## Slash commands
+
+Type `/` at the start of a visual paragraph, then choose Equation, Code block, or Page break. Type to filter, use the arrow keys and Enter to insert, or press Escape to keep the typed text.
+
 ## Documents and recovery
 
 Click the document name to rename it. Enter confirms the name and Escape cancels. Renaming an opened file changes the name for downloads; it does not rename the original file on your computer. Once renamed, Save downloads a `.tex` copy instead of overwriting the original. PDF downloads use the same name.
@@ -49,6 +63,10 @@ The [bundled local compiler helper](scripts/local-compiler.js) listens on all in
 <p align="center">
   <img src="docs/screenshots/demo2.png" alt="Texure toolbar and visual editor" width="800" />
 </p>
+
+## Export accessible HTML
+
+Choose **File → Export accessible HTML** to download a standalone reading copy with heading links, selectable code and native MathML. Spreadsheet cells become table cells, footnote links lead to endnotes with return links, and custom LaTeX stays visible as source. Imported images travel with the file. Remote image URLs become links and unresolved file paths are shown as text, so opening the export makes no network requests.
 
 ## Optional development proxy
 

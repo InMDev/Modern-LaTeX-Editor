@@ -1,5 +1,8 @@
 // LaTeX helpers and WASM compiler integration
 import katex from 'katex';
+import { escapeLatex } from './latexText';
+import { parseSpreadsheet, spreadsheetHtml, spreadsheetLatex } from './spreadsheet';
+import { codeSpanAt, customLatexRanges, findCodeSpans, findScopedGroupEnd, footnoteEnd, footnoteHead, mapCustomLatex } from './customLatex';
 import { CODE_ENVIRONMENT_RE, CODE_LANGUAGES, listingOptions, normalizeCodeLanguage, parseListing } from './codeBlock';
 
 // Env flags (evaluated at module load)
@@ -38,15 +41,6 @@ export const buildCodeBlockHtml = (lang, code, options = [], tempId = '') => {
     '</div>',
   ].join('');
 };
-
-const LATEX_ESCAPES = {
-  '\\': '\\textbackslash{}',
-  '^': '\\textasciicircum{}',
-  '~': '\\textasciitilde{}',
-};
-
-// Single pass so the braces of `\textbackslash{}` are not escaped again.
-const escapeLatex = (text) => text.replace(/[\\{}$&#%_^~]/g, (c) => LATEX_ESCAPES[c] || `\\${c}`);
 
 const unescapeLatex = (text) => {
   return text
@@ -120,75 +114,26 @@ const replaceBraced = (input, head, render) => {
   return out + s.slice(last);
 };
 
-// Indentation blocks `{\leftskip=<len>\relax ... \par}` (or `{\advance\leftskip by <len>\relax ... \par}` inside an
-// alignment environment) from the visual editor can nest, so match the group by braces.
-// Code, \verb, math and comments are scopes whose braces don't count and whose leftskip text is never converted.
-// URL arguments are scanned whole: hyperref reads `%` and `#` in them literally.
-// Escaped `\\`, `\$`, `\%`, `\{`, `\}` are consumed (last alternative) so they never open a scope.
-const CODE_SPAN_RE = /\\begin\{(verbatim|lstlisting|minted)\}[\s\S]*?\\end\{\1\}|\\mintinline(?:\[[^\]]*\])?\{[^}]*\}(?:\{[^{}]*\}|([^\s{])[\s\S]*?\2)|\\(?:href|url)\{[^{}]*\}|\\verb\*?([^\sA-Za-z*])[^\n]*?\3|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\$(?:\\[\s\S]|[^$\\])+?\$|%[^\n]*|(\\[\\$%{}])/g;
-const findCodeSpans = (s) => Array.from(s.matchAll(CODE_SPAN_RE))
-  .filter((m) => m[4] === undefined)
-  .map((m) => [m.index, m.index + m[0].length]);
-// Spans are sorted and disjoint.
-const codeSpanAt = (spans, k) => {
-  let lo = 0;
-  let hi = spans.length - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const [from, to] = spans[mid];
-    if (k < from) hi = mid - 1;
-    else if (k >= to) lo = mid + 1;
-    else return spans[mid];
-  }
-  return undefined;
+export const buildFootnoteHtml = (command) => {
+  // HTML normalizes carriage returns in attributes. Save the original only when that changes the note.
+  const original = command.includes('\r') ? ` data-texure-source="${escapeHtml(JSON.stringify(command))}"` : '';
+  return `<input type="button" class="texure-footnote" contenteditable="false" data-texure-latex="${escapeHtml(command)}"${original}>`;
 };
-const findScopedGroupEnd = (s, open, spans) => {
-  let depth = 0;
-  for (let k = open; k < s.length; k += 1) {
-    const span = codeSpanAt(spans, k);
-    if (span) { k = span[1] - 1; continue; }
-    const ch = s[k];
-    if (ch === '\\') { k += 1; continue; }
-    if (ch === '{') depth += 1;
-    else if (ch === '}') {
-      depth -= 1;
-      if (depth === 0) return k;
-    }
-  }
-  return -1;
-};
-const FOOTNOTE_HEAD = /^\\footnote\s*(?:\[(\d+)\]\s*)?\{/;
-export const buildFootnoteHtml = (command) =>
-  `<input type="button" class="texure-footnote" contenteditable="false" data-texure-latex="${escapeHtml(command)}">`;
 
 export function numberFootnotes(root) {
   let automatic = 0;
   for (const marker of root.querySelectorAll('input.texure-footnote')) {
-    const head = FOOTNOTE_HEAD.exec(marker.getAttribute('data-texure-latex'));
+    const head = footnoteHead(marker.getAttribute('data-texure-latex'));
     const number = head?.[1] ?? String(++automatic);
     if (marker.value !== number) marker.value = number;
     marker.setAttribute('aria-label', `Edit footnote ${number}`);
   }
 }
 
-function findFootnotes(source, spans) {
-  const ranges = [];
-  const commands = /\\(?:\\|footnote\s*(?:\[\d+\]\s*)?\{)/g;
-  let match;
-  while ((match = commands.exec(source))) {
-    if (match[0] === '\\\\' || codeSpanAt(spans, match.index)) continue;
-    const end = findScopedGroupEnd(source, commands.lastIndex - 1, spans);
-    if (end < 0) break;
-    ranges.push([match.index, end + 1]);
-    commands.lastIndex = end + 1;
-  }
-  return ranges;
-}
-
 // The dialog offers plain text for escaped prose and preserves authored LaTeX in formatted notes.
 export function readFootnote(command) {
-  const head = FOOTNOTE_HEAD.exec(command);
-  if (!head || findScopedGroupEnd(command, head[0].length - 1, findCodeSpans(command)) !== command.length - 1) return null;
+  const head = footnoteHead(command);
+  if (!head || footnoteEnd(command, head[0].length - 1) !== command.length - 1) return null;
   const body = command.slice(head[0].length, -1);
   const plain = unescapeLatex(body);
   const raw = escapeLatex(plain) !== body;
@@ -211,14 +156,13 @@ const replaceLeftskipGroups = (input, render) => {
   const s = String(input || '');
   if (!s.includes('\\leftskip')) return s;
   const spans = findCodeSpans(s);
-  const notes = findFootnotes(s, spans);
   // Local regex: render() recurses into this function.
   const head = /\{\\(?:leftskip\s*=|advance\\leftskip\s+by)\s*([^}]+?)\\relax/g;
   let out = '';
   let last = 0;
   let m;
   while ((m = head.exec(s))) {
-    const inCode = codeSpanAt(spans, m.index) || codeSpanAt(notes, m.index);
+    const inCode = codeSpanAt(spans, m.index);
     if (inCode) { head.lastIndex = inCode[1]; continue; }
     // An odd run of backslashes escapes the brace (`\{`); an even run is line breaks before a real group.
     let slashes = 0;
@@ -366,7 +310,7 @@ const addMeasure = (a, b) => {
   if (b.value === 0) return a;
   return a.unit === b.unit ? { unit: a.unit, value: a.value + b.value } : null;
 };
-const convertLatexSegments = (input) => {
+const convertLatexSegments = (input, protectedBlocks, reserved, nested = false) => {
   let content = String(input || '');
 
   const TEXURE_IMAGE_PREFIX = 'texure-image:';
@@ -381,9 +325,9 @@ const convertLatexSegments = (input) => {
     }
   };
 
-  const protectedBlocks = [];
-  const protect = (str, block = false) => {
-    protectedBlocks.push({ html: str, block });
+  const protect = (str, block = false, source) => {
+    while (reserved.has(protectedBlocks.length)) protectedBlocks.push(null);
+    protectedBlocks.push({ html: str, block, source });
     return `__PROTECTED_BLOCK_${protectedBlocks.length - 1}__`;
   };
   const protectBlock = (str) => protect(str, true);
@@ -397,6 +341,20 @@ const convertLatexSegments = (input) => {
     const m = String(text).match(/^__PROTECTED_BLOCK_(\d+)__$/);
     return m ? Number(m[1]) : null;
   };
+
+  if (!nested) {
+    content = mapCustomLatex(content, (text) => text.replace(/\r\n?/g, '\n'), (source, block, kind) => {
+      if (kind === 'footnote') return protect(buildFootnoteHtml(source), false, source);
+      if (block && source.startsWith('\\begin{tabular}')) {
+        const table = /^\\begin\{tabular\}\{(l+)\}\n([\s\S]*)\n\\end\{tabular\}$/.exec(source.replace(/\r\n?/g, '\n'));
+        const rows = table && parseSpreadsheet(table[1], table[2]);
+        if (rows) return protect(spreadsheetHtml(rows), true, source);
+      }
+      const label = block ? 'Custom LaTeX environment' : 'Custom LaTeX command';
+      const encoded = escapeHtml(JSON.stringify(source));
+      return protect(`<span class="texure-custom-latex" contenteditable="false" data-texure-source="${encoded}"><textarea aria-label="${label}" spellcheck="false" rows="${source.split(/\r\n?|\n/).length}">${escapeHtml(source)}</textarea></span>`, false, source);
+    });
+  }
 
   const MAX_INDENT_PX = 2000;
   const MAX_INDENT_EM = 100;
@@ -435,6 +393,7 @@ const convertLatexSegments = (input) => {
     // Kept as exact, non-editable source: a length the editor cannot show (\parindent, glue, \dimexpr), a nested
     // absolute indent whose distance from its parent mixes units, or an absolute one that cancels centering glue.
     if (!cssLen || (absolute && glueAlign)) {
+      source = source.replace(/__PROTECTED_BLOCK_(\d+)__/g, (token, id) => protectedBlocks[id]?.source ?? token);
       const latexCmd = escapeHtml(source);
       return protectBlock(`<div class="my-2 bg-slate-200/40 border border-dashed border-slate-400 rounded-sm w-full whitespace-pre-wrap font-mono text-xs" contenteditable="false" data-texure-latex="${latexCmd}" title="${latexCmd}">${escapeHtml(source)}</div>`);
     }
@@ -446,7 +405,7 @@ const convertLatexSegments = (input) => {
     leftskipInGlueAlign = glueAlign;
     let segments;
     try {
-      segments = convertLatexSegments(inner);
+      segments = convertLatexSegments(inner, protectedBlocks, reserved, true);
     } finally {
       leftskipDepth -= 1;
       leftskipTotal = base;
@@ -466,15 +425,6 @@ const convertLatexSegments = (input) => {
     return indent(segments.map((seg) => seg.html).join(''));
   };
   content = replaceLeftskipGroups(content, renderLeftskip);
-  if (content.includes('\\footnote')) {
-    const pieces = [];
-    let last = 0;
-    for (const [from, to] of findFootnotes(content, findCodeSpans(content))) {
-      pieces.push(content.slice(last, from), protect(buildFootnoteHtml(content.slice(from, to))));
-      last = to;
-    }
-    content = pieces.join('') + content.slice(last);
-  }
   content = content
     .replace(CODE_ENVIRONMENT_RE, (source, environment, body) => {
       let language = 'text';
@@ -793,11 +743,13 @@ const convertLatexSegments = (input) => {
 export const splitLatexDocument = (source) => {
   const boundaries = Array.from(source.matchAll(/\\(begin|end)\{document\}/g));
   // A literal LaTeX example can itself contain an entire document.
-  const spans = source.includes('\\begin{lstlisting}') || source.includes('\\begin{verbatim}') || source.includes('\\begin{minted}')
-    ? findCodeSpans(source) : [];
-  const begin = boundaries.find((m) => m[1] === 'begin' && !codeSpanAt(spans, m.index));
+  const spans = findCodeSpans(source);
+  // Macro definitions, verbatim examples or comments can quote a document boundary.
+  const custom = boundaries.length ? [...customLatexRanges(source)] : [];
+  const structural = (m) => !codeSpanAt(spans, m.index) && !codeSpanAt(custom, m.index);
+  const begin = boundaries.find((m) => m[1] === 'begin' && structural(m));
   const bodyStart = begin ? begin.index + begin[0].length : 0;
-  const end = boundaries.find((m) => m[1] === 'end' && m.index >= bodyStart && !codeSpanAt(spans, m.index));
+  const end = boundaries.find((m) => m[1] === 'end' && m.index >= bodyStart && structural(m));
   return {
     preamble: source.slice(0, bodyStart),
     body: source.slice(bodyStart, end?.index),
@@ -807,9 +759,11 @@ export const splitLatexDocument = (source) => {
 
 const latexToHtml = (latex) => {
   if (!latex) return "";
-  const source = String(latex).replace(/\r\n?/g, '\n');
+  const source = String(latex);
   const { body } = splitLatexDocument(source);
-  return convertLatexSegments(body).map((seg) => seg.html).join('');
+  // Text matching our placeholder spelling must never refer to another fragment in the document.
+  const reserved = new Set(Array.from(body.matchAll(/__PROTECTED_BLOCK_(\d+)__/g), (m) => Number(m[1])));
+  return convertLatexSegments(body, [], reserved).map((seg) => seg.html).join('');
 };
 
 const htmlToLatex = (html) => {
@@ -913,6 +867,8 @@ const htmlToLatex = (html) => {
   // Keep literal newlines through the surrounding document's blank-line collapse.
   let mathNewline = '\n';
   let mathNewlines = 0;
+  let literalEdge = '';
+  let hasCustom = false;
   // Display math and raw source blocks keep their exact line breaks through the blank-line collapse below.
   const shieldNewlines = (text) => text.replace(/\n/g, () => {
     mathNewlines += 1;
@@ -952,12 +908,36 @@ const htmlToLatex = (html) => {
     }
 
     if (node.nodeType === 1) {
-      const texureLatex = node.getAttribute('data-texure-latex');
+      if (node.classList.contains('texure-custom-latex')) {
+        const textarea = node.querySelector('textarea');
+        if (textarea) {
+          // HTML form controls normalize CRLF. Keep the original bytes until the user edits this field.
+          let source = textarea.value;
+          try {
+            const stored = JSON.parse(node.getAttribute('data-texure-source'));
+            if (typeof stored === 'string' && textarea.defaultValue === source) source = stored;
+          } catch { /* Pasted markup may not carry an original value. */ }
+          hasCustom = true;
+          return literalEdge + shieldNewlines(source) + literalEdge;
+        }
+      }
+      let texureLatex = node.getAttribute('data-texure-latex');
       if (texureLatex) {
+        if (node.matches('input.texure-footnote[data-texure-source]')) {
+          try {
+            const original = JSON.parse(node.getAttribute('data-texure-source'));
+            if (typeof original === 'string' && original.replace(/\r\n?/g, '\n') === texureLatex) texureLatex = original;
+          } catch { /* The current note in pasted markup is still usable. */ }
+        }
         const cmd = shieldNewlines(normalizeTexureLatex(texureLatex));
         const tag = node.tagName.toLowerCase();
         if (tag === 'div' || tag === 'p' || tag === 'pre') return `\n${cmd}\n`;
         return cmd;
+      }
+
+      if (node.matches('table.texure-table') && node.rows.length && node.rows[0].cells.length) {
+        const rows = Array.from(node.rows, row => Array.from(row.cells, cell => cell.querySelector('textarea')?.value ?? cell.textContent));
+        return `\n${spreadsheetLatex(rows)}\n`;
       }
 
       if (node.classList.contains('texure-codeblock')) {
@@ -1153,12 +1133,13 @@ const htmlToLatex = (html) => {
   const collapse = (out) => out.replace(/\n{3,}/g, '\n\n');
   mathNewline = '\n';
   const raw = serialize();
-  if (mathNewlines === 0) return collapse(raw).trim();
+  if (!mathNewlines && !hasCustom) return collapse(raw).trim();
   // Bounded by U+E001, a U+E000 run longer than any in the content cannot occur in or straddle it.
   let longest = 0;
   for (const run of raw.matchAll(/\uE000+/g)) longest = Math.max(longest, run[0].length);
   mathNewline = `\uE001${'\uE000'.repeat(longest + 1)}\uE001`;
-  return collapse(serialize()).replaceAll(mathNewline, '\n').trim();
+  literalEdge = `\uE001${'\uE000'.repeat(longest + 1)}\uE003`;
+  return collapse(serialize()).trim().replaceAll(literalEdge, '').replaceAll(mathNewline, '\n');
 };
 
 // Parse LaTeX log to a short human-friendly summary

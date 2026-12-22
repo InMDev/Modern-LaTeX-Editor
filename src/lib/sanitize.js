@@ -1,3 +1,5 @@
+const TABLE_TAGS = new Set(['table', 'tbody', 'tr', 'td']);
+
 const ALLOWED_TAGS = new Set([
   'h1',
   'h2',
@@ -60,6 +62,7 @@ const GLOBAL_ATTRS = new Set([
   'contenteditable',
   'data-latex',
   'data-texure-latex',
+  'data-texure-source',
   'data-texure-code-lang',
   'data-texure-code',
   'data-texure-code-options',
@@ -240,7 +243,8 @@ export const sanitizeEditorHtml = (html) => {
   for (const el of toProcess) {
     const tag = el.tagName.toLowerCase();
 
-    if (!ALLOWED_TAGS.has(tag)) {
+    const tablePart = TABLE_TAGS.has(tag) && el.closest('table')?.classList.contains('texure-table');
+    if (!ALLOWED_TAGS.has(tag) && !tablePart) {
       // Drop outright-dangerous tags; unwrap unknown tags.
       if (tag === 'script' || tag === 'style' || tag === 'iframe' || tag === 'object') {
         el.remove();

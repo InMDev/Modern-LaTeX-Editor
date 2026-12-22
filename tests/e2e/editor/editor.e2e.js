@@ -37,7 +37,7 @@ test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
   await expect(page).toHaveTitle('Modern LaTex');
   await expect(page.getByRole('button', { name: 'File menu' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Split', exact: true })).toBeVisible();
-  await expect(page.locator('textarea[spellcheck="false"]')).toHaveValue(/Rich Text and Math Demo/);
+  await expect(page.getByRole('textbox', { name: 'LaTeX source', exact: true })).toHaveValue(/Rich Text and Math Demo/);
   await expect(page.locator('.latex-render-visual-editor[contenteditable="true"]')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('before.png'), fullPage: true });
   testInfo.annotations.push({ type: 'network', description: 'Only the owned Vite origin is allowed; CDN and compiler requests are blocked.' });
@@ -50,7 +50,7 @@ test.afterEach(async ({ page }, testInfo) => {
 });
 
 test('source and visual edits stay synchronized across views', async ({ page }, testInfo) => {
-  const source = page.locator('textarea[spellcheck="false"]');
+  const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });
   const visual = page.locator('.latex-render-visual-editor[contenteditable="true"]');
 
   await test.step('Edit source and observe the visual document', async () => {
@@ -126,7 +126,7 @@ test('editor views are centered in the header on desktop and mobile', async ({ p
   await expect(split).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('File menu has four actions and Settings remembers the autosave checkbox', async ({ page }, testInfo) => {
+test('File menu has five actions and Settings remembers the autosave checkbox', async ({ page }, testInfo) => {
   const openMenu = () => page.getByRole('button', { name: 'File menu' }).click();
   const menu = page.getByRole('menu');
   const settings = page.getByRole('dialog', { name: 'Settings' });
@@ -138,13 +138,14 @@ test('File menu has four actions and Settings remembers the autosave checkbox', 
 
   await openMenu();
   const items = menu.getByRole('menuitem');
-  await expect(items).toHaveCount(4);
+  await expect(items).toHaveCount(5);
   await expect(items.nth(0)).toContainText('Open');
   await expect(items.nth(1)).toContainText('Save');
   await expect(items.nth(2)).toContainText('Export PDF');
-  await expect(items.nth(3)).toContainText('Settings');
+  await expect(items.nth(3)).toContainText('Export accessible HTML');
+  await expect(items.nth(4)).toContainText('Settings');
   await page.screenshot({ path: testInfo.outputPath('file-menu.png') });
-  await items.nth(3).click();
+  await items.nth(4).click();
 
   await expect(autosave).toBeChecked();
   await expect(settings.getByRole('button', { name: 'Show logs' })).toBeVisible();
@@ -267,7 +268,7 @@ test('source syntax colors match the textarea for generated documents', async ({
 });
 
 test('Save downloads the edited source', async ({ page }, testInfo) => {
-  const source = page.locator('textarea[spellcheck="false"]');
+  const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });
   await source.fill(documentText);
   await page.getByRole('button', { name: 'File menu' }).click();
   await expect(page.getByRole('menuitem', { name: /^Save\b/ })).toBeVisible();
@@ -301,7 +302,7 @@ test('compiler settings persist after reload', async ({ page }, testInfo) => {
 });
 
 test('insert inline code from the ribbon', async ({ page }, testInfo) => {
-  const source = page.locator('textarea[spellcheck="false"]');
+  const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });
   const visual = page.locator('.latex-render-visual-editor[contenteditable="true"]');
   await source.fill(documentText);
   await expect(visual).toContainText('Original content.');
