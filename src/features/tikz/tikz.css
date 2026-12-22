@@ -1,0 +1,16 @@
+.texure-tikz { display: inline-block; max-width: 100%; break-inside: avoid; vertical-align: middle; }
+.texure-tikz img { display: block; max-width: 100%; height: auto; margin: 0; }
+.texure-tikz input, .texure-tikz-dialog button, .texure-tikz-dialog input, .texure-tikz-dialog select {
+  border: 1px solid #94a3b8; border-radius: .3rem; background: white; color: #1e293b;
+  padding: .3rem .5rem; font: 0.875rem/1.4 system-ui, sans-serif;
+}
+.texure-tikz input, .texure-tikz-dialog button { cursor: pointer; }
+.texure-tikz input { display: block; margin: .2rem 0; }
+.texure-tikz-dialog { width: min(38rem, 94vw); max-height: 90vh; overflow: auto; color: #1e293b; }
+.texure-tikz-dialog input, .texure-tikz-dialog select { display: block; max-width: 18rem; }
+.texure-tikz-dialog button:disabled { opacity: .45; }
+.texure-tikz-dialog label { font-size: .875rem; }
+.texure-tikz-canvas { margin: .75rem 0 .35rem; border: 1px solid #cbd5e1; background: #fff; touch-action: none; }
+.texure-tikz-canvas svg { display: block; width: 100%; height: min(18rem, 42vh); }
+.texure-tikz-canvas [data-element] { cursor: move; }
+.texure-tikz-canvas [data-resize] { cursor: nwse-resize; }

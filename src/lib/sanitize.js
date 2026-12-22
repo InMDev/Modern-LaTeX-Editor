@@ -66,6 +66,7 @@ const GLOBAL_ATTRS = new Set([
   'data-texure-math-delimiter',
   'data-texure-latex',
   'data-texure-source',
+  'data-texure-tikz-offset',
   'data-texure-code-lang',
   'data-texure-code',
   'data-texure-code-options',

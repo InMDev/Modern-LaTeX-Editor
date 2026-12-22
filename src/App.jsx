@@ -12,6 +12,7 @@ import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
 import {
   Code, Download, NotebookPen, Image as ImageIcon, Minus, X, FileUp, Save, ImagePlus, RotateCw, Settings, History, Search
 } from 'lucide-react';
+import TikzDialog from './features/tikz/TikzDialog';
 import FootnoteDialog from './features/documents/FootnoteDialog';
 import RibbonToolbar from './features/Toolbar/RibbonToolbar';
 import DropdownMenu from './features/Toolbar/DropdownMenu';
@@ -25,6 +26,7 @@ import {
   readJSONSafe,
   splitLatexDocument,
   latexToHtml,
+  tikzImage,
   buildCodeBlockHtml,
   buildFootnoteHtml,
   numberFootnotes,
@@ -157,6 +159,7 @@ function Editor({ initialWorkspace }) {
   const [imageImportOpen, setImageImportOpen] = useState(false);
   const [imageImportUrl, setImageImportUrl] = useState('');
   const [imageImportBusy, setImageImportBusy] = useState(false);
+  const [diagram, setDiagram] = useState(null);
   const [footnote, setFootnote] = useState(null);
   const [spacingInsertOpen, setSpacingInsertOpen] = useState(false);
   const [spacingInsertMode, setSpacingInsertMode] = useState('hspace'); // hspace | vspace
@@ -540,12 +543,8 @@ function Editor({ initialWorkspace }) {
     h.group = kind ? { kind, time: now, after } : null;
   };
 
-  const changePageLayout = (field, value, gesture) => {
+  const applyVisualSourceEdit = ({ start, end, text }, gesture) => {
     const source = latexCodeRef.current;
-    const model = source === latexCode ? pageLayout : readPageLayout(source);
-    const edit = pageLayoutEdit(source, model, field, value);
-    if (!edit) return;
-    const { start, end, text } = edit;
     const next = source.slice(0, start) + text + source.slice(end);
     if (next === source) return;
     // A controlled textarea assignment moves its caret to the end. Splice the same range in display coordinates first.
@@ -564,13 +563,51 @@ function Editor({ initialWorkspace }) {
       }
       h.redo = [];
       h.group = gesture || null;
-      h.base = { ...h.base, originalSource: next };
+      h.base = { ...h.base, html: h.base.root.innerHTML, originalSource: next };
       trimVisualHistory(h);
     }
     lastSource.current = 'visual';
     latexCodeRef.current = next;
     setLatexCode(next);
-    setImageOverlayTick(t => t + 1);
+  };
+
+  const changePageLayout = (field, value, gesture) => {
+    const source = latexCodeRef.current;
+    const model = source === latexCode ? pageLayout : readPageLayout(source);
+    const edit = pageLayoutEdit(source, model, field, value);
+    if (edit) {
+      applyVisualSourceEdit(edit, gesture);
+      setImageOverlayTick(t => t + 1);
+    }
+  };
+
+  const openDiagram = marker => {
+    const source = latexCodeRef.current;
+    const root = visualEditorRef.current;
+    const index = Array.from(root.querySelectorAll('.texure-tikz')).indexOf(marker);
+    // Neighboring rich-text edits can move identical diagrams. Rebuild their source offsets in display order.
+    const template = document.createElement('template');
+    template.innerHTML = latexToHtml(source);
+    const fresh = template.content.querySelectorAll('.texure-tikz')[index];
+    if (!fresh || fresh.dataset.texureSource !== marker.dataset.texureSource) return;
+    const raw = JSON.parse(fresh.dataset.texureSource);
+    const start = splitLatexDocument(source).preamble.length + Number(fresh.dataset.texureTikzOffset);
+    if (source.slice(start, start + raw.length) !== raw) return;
+    clearImageSelection();
+    if (fresh.querySelector('img')) setDiagram({ marker, raw, start });
+    else navigateToSource({ start, end: start + raw.length });
+  };
+
+  const changeDiagram = (raw, gesture) => {
+    const { marker, start } = diagram;
+    const previous = JSON.parse(marker.dataset.texureSource);
+    if (previous === raw || latexCodeRef.current.slice(start, start + previous.length) !== previous) return;
+    const picture = tikzImage(raw);
+    if (!picture) return;
+    marker.dataset.texureSource = JSON.stringify(raw);
+    Object.assign(marker.querySelector('img'), picture);
+    applyVisualSourceEdit({ start, end: start + previous.length, text: raw }, gesture);
+    setDiagram({ marker, start, raw });
   };
 
   // For DOM setup that is part of an already recorded edit, so it must not
@@ -1824,7 +1861,7 @@ function Editor({ initialWorkspace }) {
   };
 
   const applyImageTransformToDom = (img) => {
-    if (!img) return;
+    if (!img || img.closest('.texure-tikz')) return;
     const widthFracRaw = img.getAttribute('data-texure-img-width');
     const angleRaw = img.getAttribute('data-texure-img-angle');
     const xRaw = img.getAttribute('data-texure-img-x');
@@ -2097,6 +2134,12 @@ function Editor({ initialWorkspace }) {
     if (!editor) return;
 
     const handleClick = (e) => {
+      const tikz = e.target.closest('.texure-tikz');
+      if (tikz) {
+        tikz.querySelector('input')?.focus();
+        openDiagram(tikz);
+        return;
+      }
       if (e.target.matches('input.texure-footnote')) {
         const note = readFootnote(e.target.dataset.texureLatex || '');
         if (note) setFootnote({ ...note, marker: e.target });
@@ -2130,7 +2173,7 @@ function Editor({ initialWorkspace }) {
 
     const handlePointerDown = (e) => {
       const mathEl = e.target.closest('.math-inline, .math-block');
-      if (mathEl) return;
+      if (mathEl || e.target.closest('.texure-tikz')) return;
       const imgEl = e.target.closest('img');
       if (!imgEl || !editor.contains(imgEl)) return;
       selectImage(imgEl);
@@ -2983,6 +3026,21 @@ function Editor({ initialWorkspace }) {
 
   return (
     <React.Fragment>
+    {diagram && <TikzDialog raw={diagram.raw} onChange={changeDiagram} onClose={() => {
+      setDiagram(null);
+      requestAnimationFrame(() => diagram.marker.querySelector('input')?.focus());
+    }} onCode={() => {
+      setDiagram(null);
+      navigateToSource({ start: diagram.start, end: diagram.start + diagram.raw.length });
+    }} onHistory={direction => {
+      const root = visualEditorRef.current;
+      const index = Array.from(root.querySelectorAll('.texure-tikz')).indexOf(diagram.marker);
+      if (runVisualHistory(direction)) {
+        setDiagram(null);
+        const restored = root.querySelectorAll('.texure-tikz')[index];
+        if (restored) openDiagram(restored);
+      }
+    }} />}
     {footnote && <FootnoteDialog note={footnote} onSave={saveFootnote} onCancel={() => setFootnote(null)} />}
     {historyOpen && <HistoryDialog draft={documents.workspace?.draft} versions={documents.workspace?.versions || []} current={{ name: docName, source: latexCode }} busy={documentBusy || documents.pending} problem={documents.problem}
       onClose={() => { setHistoryOpen(false); documents.clearProblem(); }} onSave={() => runDocumentAction(documents.snapshot)}
