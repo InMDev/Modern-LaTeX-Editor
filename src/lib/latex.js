@@ -1,5 +1,6 @@
 // LaTeX helpers and WASM compiler integration
 import katex from 'katex';
+import { customLatexRanges, mapCustomLatex } from './customLatex';
 import { CODE_ENVIRONMENT_RE, CODE_LANGUAGES, listingOptions, normalizeCodeLanguage, parseListing } from './codeBlock';
 
 // Env flags (evaluated at module load)
@@ -326,7 +327,7 @@ const addMeasure = (a, b) => {
   if (b.value === 0) return a;
   return a.unit === b.unit ? { unit: a.unit, value: a.value + b.value } : null;
 };
-const convertLatexSegments = (input) => {
+const convertLatexSegments = (input, protectedBlocks, reserved, nested = false) => {
   let content = String(input || '');
 
   const TEXURE_IMAGE_PREFIX = 'texure-image:';
@@ -341,9 +342,9 @@ const convertLatexSegments = (input) => {
     }
   };
 
-  const protectedBlocks = [];
-  const protect = (str, block = false) => {
-    protectedBlocks.push({ html: str, block });
+  const protect = (str, block = false, source) => {
+    while (reserved.has(protectedBlocks.length)) protectedBlocks.push(null);
+    protectedBlocks.push({ html: str, block, source });
     return `__PROTECTED_BLOCK_${protectedBlocks.length - 1}__`;
   };
   const protectBlock = (str) => protect(str, true);
@@ -357,6 +358,14 @@ const convertLatexSegments = (input) => {
     const m = String(text).match(/^__PROTECTED_BLOCK_(\d+)__$/);
     return m ? Number(m[1]) : null;
   };
+
+  if (!nested) {
+    content = mapCustomLatex(content, (text) => text.replace(/\r\n?/g, '\n'), (source, block) => {
+      const label = block ? 'Custom LaTeX environment' : 'Custom LaTeX command';
+      const encoded = escapeHtml(JSON.stringify(source));
+      return protect(`<span class="texure-custom-latex" contenteditable="false" data-texure-source="${encoded}"><textarea aria-label="${label}" spellcheck="false" rows="${source.split(/\r\n?|\n/).length}">${escapeHtml(source)}</textarea></span>`, false, source);
+    });
+  }
 
   const MAX_INDENT_PX = 2000;
   const MAX_INDENT_EM = 100;
@@ -395,6 +404,7 @@ const convertLatexSegments = (input) => {
     // Kept as exact, non-editable source: a length the editor cannot show (\parindent, glue, \dimexpr), a nested
     // absolute indent whose distance from its parent mixes units, or an absolute one that cancels centering glue.
     if (!cssLen || (absolute && glueAlign)) {
+      source = source.replace(/__PROTECTED_BLOCK_(\d+)__/g, (token, id) => protectedBlocks[id]?.source ?? token);
       const latexCmd = escapeHtml(source);
       return protectBlock(`<div class="my-2 bg-slate-200/40 border border-dashed border-slate-400 rounded-sm w-full whitespace-pre-wrap font-mono text-xs" contenteditable="false" data-texure-latex="${latexCmd}" title="${latexCmd}">${escapeHtml(source)}</div>`);
     }
@@ -406,7 +416,7 @@ const convertLatexSegments = (input) => {
     leftskipInGlueAlign = glueAlign;
     let segments;
     try {
-      segments = convertLatexSegments(inner);
+      segments = convertLatexSegments(inner, protectedBlocks, reserved, true);
     } finally {
       leftskipDepth -= 1;
       leftskipTotal = base;
@@ -744,11 +754,13 @@ const convertLatexSegments = (input) => {
 export const splitLatexDocument = (source) => {
   const boundaries = Array.from(source.matchAll(/\\(begin|end)\{document\}/g));
   // A literal LaTeX example can itself contain an entire document.
-  const spans = source.includes('\\begin{lstlisting}') || source.includes('\\begin{verbatim}') || source.includes('\\begin{minted}')
-    ? findCodeSpans(source) : [];
-  const begin = boundaries.find((m) => m[1] === 'begin' && !codeSpanAt(spans, m.index));
+  const spans = findCodeSpans(source);
+  // Macro definitions, verbatim examples or comments can quote a document boundary.
+  const custom = boundaries.length > 2 ? [...customLatexRanges(source)] : [];
+  const structural = (m) => !codeSpanAt(spans, m.index) && !codeSpanAt(custom, m.index);
+  const begin = boundaries.find((m) => m[1] === 'begin' && structural(m));
   const bodyStart = begin ? begin.index + begin[0].length : 0;
-  const end = boundaries.find((m) => m[1] === 'end' && m.index >= bodyStart && !codeSpanAt(spans, m.index));
+  const end = boundaries.find((m) => m[1] === 'end' && m.index >= bodyStart && structural(m));
   return {
     preamble: source.slice(0, bodyStart),
     body: source.slice(bodyStart, end?.index),
@@ -758,9 +770,11 @@ export const splitLatexDocument = (source) => {
 
 const latexToHtml = (latex) => {
   if (!latex) return "";
-  const source = String(latex).replace(/\r\n?/g, '\n');
+  const source = String(latex);
   const { body } = splitLatexDocument(source);
-  return convertLatexSegments(body).map((seg) => seg.html).join('');
+  // Text matching our placeholder spelling must never refer to another fragment in the document.
+  const reserved = new Set(Array.from(body.matchAll(/__PROTECTED_BLOCK_(\d+)__/g), (m) => Number(m[1])));
+  return convertLatexSegments(body, [], reserved).map((seg) => seg.html).join('');
 };
 
 const htmlToLatex = (html) => {
@@ -864,6 +878,8 @@ const htmlToLatex = (html) => {
   // Keep literal newlines through the surrounding document's blank-line collapse.
   let mathNewline = '\n';
   let mathNewlines = 0;
+  let literalEdge = '';
+  let hasCustom = false;
   // Display math and raw source blocks keep their exact line breaks through the blank-line collapse below.
   const shieldNewlines = (text) => text.replace(/\n/g, () => {
     mathNewlines += 1;
@@ -903,6 +919,19 @@ const htmlToLatex = (html) => {
     }
 
     if (node.nodeType === 1) {
+      if (node.classList.contains('texure-custom-latex')) {
+        const textarea = node.querySelector('textarea');
+        if (textarea) {
+          // HTML form controls normalize CRLF. Keep the original bytes until the user edits this field.
+          let source = textarea.value;
+          try {
+            const stored = JSON.parse(node.getAttribute('data-texure-source'));
+            if (typeof stored === 'string' && textarea.defaultValue === source) source = stored;
+          } catch { /* Pasted markup may not carry an original value. */ }
+          hasCustom = true;
+          return literalEdge + shieldNewlines(source) + literalEdge;
+        }
+      }
       const texureLatex = node.getAttribute('data-texure-latex');
       if (texureLatex) {
         const cmd = shieldNewlines(normalizeTexureLatex(texureLatex));
@@ -1104,12 +1133,13 @@ const htmlToLatex = (html) => {
   const collapse = (out) => out.replace(/\n{3,}/g, '\n\n');
   mathNewline = '\n';
   const raw = serialize();
-  if (mathNewlines === 0) return collapse(raw).trim();
+  if (!mathNewlines && !hasCustom) return collapse(raw).trim();
   // Bounded by U+E001, a U+E000 run longer than any in the content cannot occur in or straddle it.
   let longest = 0;
   for (const run of raw.matchAll(/\uE000+/g)) longest = Math.max(longest, run[0].length);
   mathNewline = `\uE001${'\uE000'.repeat(longest + 1)}\uE001`;
-  return collapse(serialize()).replaceAll(mathNewline, '\n').trim();
+  literalEdge = `\uE001${'\uE000'.repeat(longest + 1)}\uE003`;
+  return collapse(serialize()).trim().replaceAll(literalEdge, '').replaceAll(mathNewline, '\n');
 };
 
 // Parse LaTeX log to a short human-friendly summary

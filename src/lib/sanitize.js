@@ -60,6 +60,7 @@ const GLOBAL_ATTRS = new Set([
   'contenteditable',
   'data-latex',
   'data-texure-latex',
+  'data-texure-source',
   'data-texure-code-lang',
   'data-texure-code',
   'data-texure-code-options',

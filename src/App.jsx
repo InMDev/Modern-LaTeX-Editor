@@ -570,6 +570,11 @@ function Editor({ initialWorkspace }) {
     syncVisualFormatting();
 
     const target = e?.target;
+    if (target?.matches?.('.texure-custom-latex textarea')) {
+      target.parentElement.setAttribute('data-texure-source', JSON.stringify(target.value));
+      target.defaultValue = target.value;
+      target.rows = target.value.split('\n').length;
+    }
     const codeBlock = target?.closest?.('.texure-codeblock');
     if (codeBlock && target.matches('textarea')) {
       target.rows = target.value.split('\n').length;
@@ -579,7 +584,7 @@ function Editor({ initialWorkspace }) {
     }
     const currentHtml = visualEditorRef.current.innerHTML;
     const isEditingMath = !!visualEditorRef.current.querySelector('.math-inline input, .math-block textarea');
-    const isEditingCode = !!visualEditorRef.current.querySelector('.texure-codeblock textarea');
+    const isEditingCode = !!visualEditorRef.current.querySelector('.texure-codeblock textarea') || target?.matches?.('.texure-custom-latex textarea');
     const maybeClean = maybeSanitizeEditorHtml(currentHtml);
     // Avoid clobbering dynamically-attached listeners (math input, confirm button, live preview)
     // by rewriting innerHTML while a math element is being edited.
@@ -1379,7 +1384,7 @@ function Editor({ initialWorkspace }) {
 
   const handleVisualPaste = (e) => {
     try {
-      if (e.target.matches('.texure-codeblock textarea')) return;
+      if (e.target.matches('.texure-codeblock textarea, .texure-custom-latex textarea')) return;
       const html = e.clipboardData?.getData('text/html');
       const text = e.clipboardData?.getData('text/plain');
       if (!html && !text) return;
