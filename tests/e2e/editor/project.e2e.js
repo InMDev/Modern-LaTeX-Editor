@@ -5,9 +5,6 @@ test('project opens a folder, searches, manages files, recovers, builds its nest
 
 test('project recovery rejects a stale tab and preserves both copies for export', async ({ page, context, baseURL }) => {
   await page.goto(baseURL + '/?mode=project');
-  await page.getByRole('button', { name: 'Add file', exact: true }).click();
-  await page.getByLabel('File path').fill('main.tex');
-  await page.getByRole('button', { name: 'Create file' }).click();
   const source = p => p.getByRole('textbox', { name: 'LaTeX source' });
   await source(page).fill('original');
   await expect(page.getByRole('status')).toContainText('Saved on this browser');
@@ -19,7 +16,8 @@ test('project recovery rejects a stale tab and preserves both copies for export'
   await source(other).fill('stale');
   await expect(other.getByRole('alert').first()).toContainText('Another tab saved a newer project');
   await expect(source(other)).toHaveValue('stale');
-  await expect(other.getByRole('button', { name: 'Export project' })).toBeEnabled();
+  await other.getByRole('button', { name: 'File menu' }).click();
+  await expect(other.getByRole('menuitem', { name: /^Export project/ })).toBeEnabled();
   await page.reload();
   await expect(source(page)).toHaveValue('newer');
 });

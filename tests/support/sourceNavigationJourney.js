@@ -16,7 +16,7 @@ async function expectSelection(input, source, start, text) {
 export function sourceNavigationJourneys(test, basePath = '/') {
   test.beforeEach(async ({ page, context, baseURL }) => {
     await blockExternalRequests(page, context, baseURL, basePath);
-    await page.goto(baseURL);
+    await page.goto(new URL('?mode=document', baseURL).href);
     await expect(sourceBox(page)).toBeVisible();
   });
 

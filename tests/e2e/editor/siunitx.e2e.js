@@ -18,7 +18,7 @@ Editable neighbor.
 
 test.beforeEach(async ({ page, context, baseURL }) => {
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await source(page).fill(document);
 });
 

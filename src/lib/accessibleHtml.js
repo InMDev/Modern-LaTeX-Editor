@@ -88,6 +88,7 @@ async function readingContent(source, result, notes, siunitx) {
       widget.replaceWith(code);
     }
   }
+  for (const comment of content.querySelectorAll('.texure-comment')) comment.remove();
   for (const widget of content.querySelectorAll('.texure-custom-latex')) {
     const code = result.createElement('code');
     code.textContent = widget.querySelector('textarea')?.value || widget.textContent;
@@ -112,7 +113,7 @@ async function readingContent(source, result, notes, siunitx) {
   }
   for (const widget of content.querySelectorAll('.math-inline, .math-block')) exportEquation(widget, siunitx);
   for (const widget of content.querySelectorAll('[data-texure-latex]')) {
-    if (widget.dataset.texureLatex === '\\newpage') widget.replaceWith(result.createElement('hr'));
+    if (['\\newpage', '\\clearpage'].includes(widget.dataset.texureLatex)) widget.replaceWith(result.createElement('hr'));
     else if (!widget.textContent.trim()) widget.remove();
   }
   for (const checkbox of content.querySelectorAll('input[type="checkbox"]')) {

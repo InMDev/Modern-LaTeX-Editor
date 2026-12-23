@@ -32,7 +32,7 @@ const blockedByPage = new WeakMap();
 test.use({ viewport: { width: 1920, height: 900 } });
 test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
   blockedByPage.set(page, await blockExternalRequests(page, context, baseURL));
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page).toHaveTitle('Modern LaTex');
   await expect(button(page, 'File menu')).toBeVisible();
   await expect(button(page, 'Split')).toBeVisible();
@@ -125,22 +125,28 @@ Quote coverage sample
 Leave this alone.`, 'Quote coverage sample');
   const quote = () => editor(page).locator('blockquote').filter({ hasText: 'Quote coverage sample' });
   await expect(quote()).toHaveCount(1);
-  await expect.poll(() => marginOf(quote())).toBe('0px');
+  // The indent can be on the quote or on the paragraph inside it, so measure where the text starts.
+  const textLeft = () => quote().evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return Math.round(range.getClientRects()[0].left - el.parentElement.getBoundingClientRect().left);
+  });
+  const start = await textLeft();
 
   await selectText(page, 'Quote coverage sample');
   await button(page, 'Increase Indent').click();
-  await expect.poll(() => marginOf(quote())).toBe('24px');
+  await expect.poll(textLeft).toBe(start + 24);
   await expect(source(page)).toHaveValue(literal(String.raw`\leftskip=18pt`));
   await expect(source(page)).toHaveValue(literal(String.raw`\begin{quote}`));
 
   await rebuildVisual(page);
   await expect(quote()).toHaveCount(1);
-  await expect.poll(() => marginOf(quote())).toBe('24px');
+  await expect.poll(textLeft).toBe(start + 24);
   await expect(editor(page).getByText('Leave this alone.', { exact: true })).toHaveCSS('margin-left', '0px');
 
   await selectText(page, 'Quote coverage sample');
   await button(page, 'Decrease Indent').click();
-  await expect.poll(() => marginOf(quote())).toBe('0px');
+  await expect.poll(textLeft).toBe(start);
   await expect(source(page)).not.toHaveValue(/\\leftskip/);
   await expectSource(page, original);
 

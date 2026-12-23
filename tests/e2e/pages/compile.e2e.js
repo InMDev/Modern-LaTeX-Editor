@@ -85,7 +85,7 @@ test.afterEach(async ({ page }, testInfo) => {
 test('Pages migrates an existing remote setting without downloading the compiler on load', async ({ page, baseURL }) => {
   const log = network.get(page);
   await page.addInitScript(() => localStorage.setItem('texure.compilerMode', 'remote'));
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await page.getByRole('button', { name: 'File menu' }).click();
   await page.getByRole('menuitem', { name: /^Settings/ }).click();
   await expect(page.getByLabel('In-Browser WASM (Experimental)')).toBeChecked();
@@ -96,7 +96,7 @@ test('Pages migrates an existing remote setting without downloading the compiler
 });
 
 test('Pages renders equations with the bundled math renderer', async ({ page, baseURL }, testInfo) => {
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const source = page.getByRole('textbox', { name: 'LaTeX source' });
   const visual = page.locator('.latex-render-visual-editor');
   await source.fill(String.raw`\begin{document}
@@ -160,7 +160,7 @@ test('built Pages artifact compiles and exports with the in-browser BusyTeX comp
   };
 
   await test.step('Load the app from the exact Pages subpath', async () => {
-    const response = await page.goto(baseURL);
+    const response = await page.goto(new URL('?mode=document', baseURL).href);
     expect(response?.status()).toBe(200);
     expect(new URL(page.url()).pathname).toBe(basePath);
     expect(await response.text()).toContain(`${basePath}assets/`);

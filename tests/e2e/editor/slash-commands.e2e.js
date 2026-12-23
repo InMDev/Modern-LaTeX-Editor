@@ -7,7 +7,7 @@ const menu = page => page.getByRole('listbox', { name: 'Insert block' });
 
 test.beforeEach(async ({ page, context, baseURL }) => {
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await source(page).fill('\\documentclass{article}\n\\begin{document}\nNeighbor\n\\end{document}');
   await visual(page).getByText('Neighbor').click();
   await page.keyboard.press('End');

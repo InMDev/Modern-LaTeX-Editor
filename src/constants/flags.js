@@ -5,6 +5,9 @@
 // If false, all toolbar buttons are hidden.
 export const ENABLE_VISUAL_TOPBAR = true;
 
+// Share links send a document to a sharing service. Off unless the build sets VITE_ENABLE_SHARING=true.
+export const ENABLE_SHARING = import.meta.env.VITE_ENABLE_SHARING === 'true';
+
 // Per-button visibility flags for the visual editor toolbar
 export const FEATURE_FLAGS = Object.freeze({
 	// History
@@ -36,8 +39,6 @@ export const FEATURE_FLAGS = Object.freeze({
 	showDisplayMath: true,
 
 	// Manual spacing
-	showHSpace: true,
-	showVSpace: true,
 	showNewPage: true,
 
 	// Lists

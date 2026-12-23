@@ -20,6 +20,7 @@ playwright-report/
 
 # Environment
 .env
+.env.local
 .env.*.local
 
 # System files

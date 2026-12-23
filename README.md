@@ -1,6 +1,8 @@
 # Texure
 
-Texure is a LaTeX editor with a source view and a rich text view. You can edit in either view, show them side by side, or use the toolbar to insert headings, lists, links, code, and equations. Texure stores imported images in IndexedDB. It opens and saves `.tex` files through the File System Access API when available and offers a download when it cannot save directly.
+Texure is a LaTeX editor with a source view and a rich text view. It opens a project workspace: pick a file in the sidebar, then edit it in either view or show them side by side. Use the toolbar to insert headings, lists, links, code, and equations.
+
+To work on one `.tex` file on your disk, choose **Single document** or open `?mode=document`. That editor opens and saves `.tex` files through the File System Access API when available and offers a download when it cannot save directly. It also has version history and accessible HTML export.
 
 [Open the GitHub Pages demo](https://inmdev.github.io/Modern-LaTeX-Editor/)
 
@@ -26,11 +28,23 @@ npm run build
 npm run preview
 ```
 
-## Adjust page layout
+## Lay out the page
 
-Drag the left or right handle on the visual ruler to change that margin. With a handle focused, use the arrow keys for 0.05-inch steps or Page Up and Page Down for half-inch steps. Open **Page layout** above the ruler to enter any of the four margins in inches or choose line spacing. Changes appear immediately in the visual page and source. Visual Undo restores a whole drag in one step.
+The **Layout** tab holds the page setup and the format of the current paragraph. Each menu lists the usual choices first and ends with a custom option where one makes sense.
 
-Texure reads standard one-sided, one-column `article` and `report` layouts on letter, legal, and A4 paper, literal `geometry` margins, and numeric `\linespread` declarations. PDF export uses those native LaTeX settings. Use Source for templates with custom page geometry, per-page margins, or conditional layout commands.
+- **Margins, Orientation and Size** change the whole document. **Custom margins…** and **More paper sizes…** open Page setup, where you can type any size. Numbers are inches; add `cm`, `mm` or `pt` to use another unit.
+- **Columns** changes the section that holds the caret, or the selected paragraphs. In a document without column sections, One and Two change the whole document.
+- **Breaks** adds a page break, a column break, or `\clearpage`.
+- **Indent, Spacing and First line** change the selected paragraphs. An empty field shows Auto, which leaves the value to LaTeX. **Paragraph options…** shows them together.
+- **Line spacing** applies to the whole document.
+
+The rulers show the same values. Drag a margin edge or a paragraph marker, or focus it and use the arrow keys for 0.05-inch steps and Page Up or Page Down for half-inch steps. Hold Alt for 0.01-inch steps. Double-click a ruler to open Page setup. The **View** tab hides the rulers. Undo takes back a whole drag in one step.
+
+In a project, page setup is written to the root file even when a chapter is open. Paragraph formatting stays in the chapter.
+
+When the visual pane is narrower than the paper, the page shrinks to fit but indents keep their real size, so they sit further in than the ruler shows. The PDF uses the exact values.
+
+Texure reads one-sided `article` and `report` layouts, literal `geometry` options, and numeric `\linespread` declarations. When a document sets its layout with other LaTeX, the page setup menus are off and the layout stays as you wrote it. Edit it in Source.
 
 ## Paste a spreadsheet table
 
@@ -48,6 +62,8 @@ Run `npm run test:e2e -- tikz.e2e.js` for the zoomed column drag, undo, raw-sour
 
 When the visual editor encounters a custom command or environment, it shows a source field in place. Click it or tab to it to edit the LaTeX directly. Formatting another paragraph leaves the contents of the field intact, including nested commands, comments, and line breaks. The compiler receives the command itself, so its definition or package must be available in the document.
 
+Comments appear as gray fields and keep their place. Image options that the image controls cannot set, such as `width=0.5\textwidth` or `trim`, stay as written until you resize or rotate the image.
+
 The editor recognizes ordinary LaTeX control words with braced or optional arguments and named environments. For TeX with custom category codes or macros with unbraced, delimited parameters, use Source view.
 
 ## Slash commands
@@ -62,6 +78,8 @@ Select a heading to jump to its source, or use its arrow to collapse the heading
 
 ## Documents and recovery
 
+This section describes the **Single document** editor.
+
 Click the document name to rename it. Enter confirms the name and Escape cancels. Renaming an opened file changes the name for downloads; it does not rename the original file on your computer. Once renamed, Save downloads a `.tex` copy instead of overwriting the original. PDF downloads use the same name.
 
 Autosave keeps the current source in this browser, separately for each site and app path. It does not synchronize devices or write to your disk file. When you reopen Texure, your latest autosaved document opens automatically with its name and LaTeX source. If there is no saved draft, Texure opens the starter document. Open the clock icon in the top-right corner to compare saved source with the current document and restore a version. History includes the latest autosave and, while editing, periodic checkpoints roughly 30 seconds apart. Up to 20 previous versions are retained, including up to 10 automatic checkpoints; manual versions are kept ahead of automatic checkpoints. Restore first saves the document being replaced. Uncheck **Autosave** in **File → Settings** to stop background drafts. Manual versions remain available.
@@ -70,9 +88,24 @@ Browser storage can be cleared, denied, or evicted, so download important work a
 
 ## Work with a project folder
 
-Choose **File → Project mode** to open a separate workspace. **Open folder** imports its files, including subfolders and images. Select a file in the sidebar to edit its source or preview an image. **Search project** finds matching lines across text files and selects the match in its file. Use **Add file** or **Rename or move** with a relative path such as `chapters/intro.tex`. After moving a file, update any LaTeX references to its old path.
+Texure opens in the project workspace. The first time, it contains a copy of the document autosaved in the single-document editor, or a sample if there is none. The original document stays in that editor. Select a file in the sidebar to edit it or preview an image. `.tex` files open in the source and visual editors, and other text files open as source. The button at the left of the header hides the sidebar. **Search project** finds matching lines across text files and selects the match in its file.
 
-Choose **Root TeX file** to set the document that **Preview PDF** builds. BusyTeX resolves `\input`, `\include` and image paths from the root document’s directory and keeps the entire project available during compilation. PNG and JPEG images compile directly. For referenced BMP files the browser prepares PNG data for pdfLaTeX. **Download PDF** saves the preview. Editing a file or changing the root clears the current preview.
+The **File** menu has the commands for the whole project: **New file**, **Import files**, **Open folder**, **Export PDF**, **Export project**, **Bibliography** and **Single document**. Click the project name to change it.
+
+Manage files in the sidebar:
+
+- **Create:** choose **New file** and type a name. `intro` becomes `intro.tex`, and `chapters/intro` also makes the folder. Point at a folder to create a file inside it.
+- **Import:** drop files or folders from your computer anywhere in the window, or on a folder in the sidebar to put them there. A folder dropped on the untouched sample opens as the project. Texure asks before it replaces a file, and Undo in that file brings the old text back. Images dropped on the visual page are inserted there.
+- **Rename and delete:** point at a file or folder and use the pencil or the bin. With the keyboard, press F2 or Delete on it. Deleting a file cannot be undone.
+- **Move:** drag it to another folder, or rename it to a path. A path that starts with `/` counts from the top of the project.
+
+After renaming or moving a file, update any LaTeX references to its old path.
+
+Each file has its own undo history, shared by the source view, the visual view, the ruler and the **Layout** tab. It stays while you work in other files and until you close or reload the page. Undo takes back the last thing you did in the open file and keeps what other files changed in it. For example, margins that you set from a chapter are undone in that chapter.
+
+A chapter edited in the visual editor stays a fragment that `\input` can load. If the edit needs a package that the project does not load yet, Texure adds it to the root TeX file. Images inserted in the visual editor are saved in an `images` folder beside the root file.
+
+Choose **Root TeX file** to set the document that **Preview PDF** builds. BusyTeX resolves `\input`, `\include` and image paths from the root document’s directory and keeps the entire project available during compilation. PNG and JPEG images compile directly. The browser turns WebP, GIF, BMP and SVG images into PNG data for pdfLaTeX. **Download PDF** saves the preview. In Split view the PDF takes the place of the visual editor until you close it. Editing a file or changing the root clears the current preview.
 
 The project and its root and active file recover together from this browser’s IndexedDB. **Export project** downloads a ZIP with the relative paths and original asset bytes. Extract it to reopen the folder elsewhere. Project edits affect the imported copy. Your single-document draft and history stay in their own workspace.
 
@@ -105,7 +138,7 @@ The visual preview uses the package defaults. Commands with options, custom unit
 
 ## Manage a bibliography
 
-Open **File → Project bibliography** to manage the project workspace's references. With a project open, place the caret in a TeX file and choose **Bibliography**. Find an entry by key, title or author and choose **Cite** to insert `\cite{key}`. Citations typed in TeX appear in the library with their usage counts. Choose **Add missing entry** to supply a record for an unresolved key.
+In the project workspace, place the caret in a TeX file and choose **File → Bibliography**. Find an entry by key, title or author and choose **Cite** to insert `\cite{key}`. Citations typed in TeX appear in the library with their usage counts. Choose **Add missing entry** to supply a record for an unresolved key.
 
 **Add entry**, **Edit** and **Delete** operate on the selected record. Renaming a citation key in the form also updates its citations across project TeX files. **Import .bib** appends a validated UTF-8 BibTeX or BibLaTeX database to the selected file. **Export .bib** downloads that file. Edit additional fields, macros or comments directly in its project source.
 
@@ -113,9 +146,11 @@ The picker connects the database to the root document and uses `plain` for new B
 
 ## Export a PDF
 
-Open the File menu and choose Export PDF. By default, BusyTeX runs pdfLaTeX in a browser worker and does not send your LaTeX source to a compiler service. If you saved a different compiler choice, open Settings in the File menu and select In-Browser WASM.
+In the project workspace, choose **Preview PDF**, then **Download PDF**. In either editor, **File → Export PDF** compiles and downloads in one step. By default, BusyTeX runs pdfLaTeX in a browser worker and does not send your LaTeX source to a compiler service. If you saved a different compiler choice, open Settings in the File menu and select In-Browser WASM.
 
-The first export downloads about 227 MiB of compiler files and TeX Live Recommended data. The browser compiler disables shell escape. Project mode passes project files to the compiler and runs BibTeX when the document requests a bibliography. Single-document export compiles the current TeX source. If LaTeX reports a missing package or another error, choose **File → Settings → Show logs**.
+The first export downloads about 227 MiB of compiler files and TeX Live Recommended data. The browser compiler disables shell escape. Project mode passes project files to the compiler and runs BibTeX when the document requests a bibliography. Single-document export compiles the current TeX source. If LaTeX reports a missing package or another error, the project workspace shows the compiler log beside the editor. In the single-document editor, choose **File → Settings → Show logs**.
+
+A project reaches LaTeX as you wrote it, with a few additions for the build only. A package such as `tikz`, `multicol` or `listings` loads when a file uses it and nothing else loads it. Text without `\documentclass` gets an `article` document around it. `minted` needs a program that a browser cannot run, so Texure supplies a replacement that prints the code without colors. A `minted.sty` beside your root file takes its place.
 
 The [bundled local compiler helper](scripts/local-compiler.js) listens on all interfaces, accepts requests without authentication, and runs TeX without a sandbox. Do not start it until you restrict access and sandbox it. BusyTeX does not need it.
 
@@ -125,15 +160,17 @@ The [bundled local compiler helper](scripts/local-compiler.js) listens on all in
 
 ## Compiler diagnostics
 
-Choose **File → Settings → Show logs** to compile the document and inspect errors and warnings. **Go to line** opens the matching source, selects the reported column or line, and provides a hint for common errors. Errors in a package, an included file, or a generated preamble line stay visible with their compiler location. Editing the source clears outdated highlights.
+In the single-document editor, choose **File → Settings → Show logs** to compile the document and inspect errors and warnings. **Go to line** opens the matching source, selects the reported column or line, and provides a hint for common errors. Errors in a package, an included file, or a generated preamble line stay visible with their compiler location. Editing the source clears outdated highlights.
 
 ## Export accessible HTML
 
-Choose **File → Export accessible HTML** to download a standalone reading copy with heading links, selectable code and native MathML. Spreadsheet cells become table cells, footnote links lead to endnotes with return links, and custom LaTeX stays visible as source. Imported images travel with the file. Remote image URLs become links and unresolved file paths are shown as text, so opening the export makes no network requests.
+In the single-document editor, choose **File → Export accessible HTML** to download a standalone reading copy with heading links, selectable code and native MathML. Spreadsheet cells become table cells, footnote links lead to endnotes with return links, and custom LaTeX stays visible as source. Imported images travel with the file. Remote image URLs become links and unresolved file paths are shown as text, so opening the export makes no network requests.
 
 ## Share a document or project
 
-Choose **Share document** in the editor or **Share project** in Project mode. Enter the URL of a sharing service you trust. **Create snapshot** publishes an immutable copy. **Create live room** publishes an editable copy. Send the resulting link to your reviewers and open the same link yourself to co-edit. Joining a room keeps each participant’s private draft separate. Source edits sync across browsers, including after a temporary disconnect. Undo applies to your own edits in the current file. Use **Download project** to save the shared files and assets as a ZIP.
+Sharing is turned off by default, including on GitHub Pages. The editor then has no share buttons, and a share link shows a notice without contacting its service. To turn sharing on, set `VITE_ENABLE_SHARING=true` in `.env.local` or in the environment, then restart Vite or build again.
+
+With sharing on, choose **Share project** in the project workspace or **Share document** in the single-document editor. Enter the URL of a sharing service you trust. **Create snapshot** publishes an immutable copy. **Create live room** publishes an editable copy. Send the resulting link to your reviewers and open the same link yourself to co-edit. Joining a room keeps each participant’s private draft separate. Source edits sync across browsers, including after a temporary disconnect. Undo applies to your own edits in the current file. Use **Download project** to save the shared files and assets as a ZIP.
 
 The optional relay runs on Node.js 22.13 or later. To use it with the local Vite editor, start the editor and run this in a second terminal:
 
@@ -174,7 +211,9 @@ Save any screenshots and traces you want to keep before rerunning the tests. The
 
 `npm run test:e2e -- multicols.e2e.js` compares edited sections and automatically balanced whole documents with native PDF coordinates, then opens the standalone HTML offline at desktop and phone widths.
 
-The property tests use a fixed fast-check seed for package inference and preamble cases. The coverage report excludes `src/App.jsx`, `src/main.jsx`, and `scripts/`.
+The sharing tests run against a second development server that has sharing on, on the port 100 above the first one.
+
+The property tests and the `*-fuzz` browser tests use fixed seeds, so every run is the same. Set `TEXURE_FUZZ_SEED` to try another one. The coverage report excludes `src/App.jsx`, `src/main.jsx`, and `scripts/`.
 
 ## Deploy to GitHub Pages
 
@@ -204,6 +243,7 @@ BASE_PATH=/your-repo-name/ npm run preview:pages
 ## Project structure
 
 - `src/App.jsx` coordinates the source and visual editors and keeps document state. The root `App.jsx` re-exports it for compatibility.
+- `src/features/projects/` contains the default project workspace: its sidebar, storage, and the edits that the visual editor makes to project files.
 - `src/features/compiler/` contains compiler preferences, the settings and log dialogs, and PDF preparation. `src/lib/browserCompiler.js` manages the BusyTeX worker.
 - `scripts/compiler/` prepares the BusyTeX files. `scripts/pages/` builds, verifies, and previews the Pages site.
 - `tests/e2e/editor/` tests the local app. `tests/e2e/pages/` tests PDF export, LaTeX errors, and recovery in the built site. The other test directories contain Vitest tests and fixtures.

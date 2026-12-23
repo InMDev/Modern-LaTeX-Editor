@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { addFiles, createProject, deleteFile, importFolder, moveFile, readProjectFile, searchProject, validatePath,
+import { addFiles, createProject, deleteFile, importFolder, moveFile, namedPath, readProjectFile, searchProject, validatePath,
   validateProject } from '../../src/features/projects/project';
+import { droppedFiles } from '../../src/features/projects/useFileDrop';
 import { projectBuild } from '../../src/features/projects/projectBuild';
 import { projectZip } from '../../src/features/projects/projectZip';
 
@@ -60,9 +61,15 @@ describe('project tree invariants', () => {
           valid = !model.has(from);
           expected.set(from, content);
         } else if (op === 'move') {
-          valid = model.has(from) && (from === to || !model.has(to));
-          if (valid) { expected.delete(from); expected.set(to, model.get(from)); }
-        } else expected.delete(from);
+          // A folder takes its files along.
+          const moving = [...model.keys()].filter(path => path === from || path.startsWith(from + '/'));
+          valid = moving.length > 0 && (from === to || model.has(from) || !to.startsWith(from + '/'));
+          for (const path of moving) expected.delete(path);
+          for (const path of moving) {
+            valid &&= !expected.has(to + path.slice(from.length));
+            expected.set(to + path.slice(from.length), model.get(path));
+          }
+        } else for (const path of model.keys()) if (path === from || path.startsWith(from + '/')) expected.delete(path);
         const keys = [...expected.keys()];
         valid &&= !keys.some(a => keys.some(b => b.startsWith(a + '/')));
         const mutate = () => op === 'add' ? addFiles(project, [file(from, content)]) :
@@ -94,6 +101,47 @@ describe('project tree invariants', () => {
   });
 });
 
+describe('files from the sidebar', () => {
+  it('reads a typed name inside its folder, with folders in it, from the top and with the usual ending', () => {
+    for (const [typed, folder, ending, path] of [
+      ['intro', '', '.tex', 'intro.tex'], [' intro.tex ', 'chapters', '.tex', 'chapters/intro.tex'],
+      ['two/intro', 'chapters', '.tex', 'chapters/two/intro.tex'], ['/intro', 'chapters', '.tex', 'intro.tex'],
+      ['refs.bib', '', '.tex', 'refs.bib'], ['v1.2/notes', '', '.txt', 'v1.2/notes.txt'], ['Makefile', '', '', 'Makefile'],
+      ['chapters/', '', '.tex', 'chapters/'], ['../up', '', '.tex', '../up.tex'],
+    ]) expect(namedPath(typed, folder, ending)).toBe(path);
+    expect(() => validatePath(namedPath('chapters/', '', '.tex'))).toThrow(/cannot be used/);
+    expect(() => validatePath(namedPath('../up', 'chapters', '.tex'))).toThrow(/cannot be used/);
+  });
+
+  it('keeps the root and the open file through moving and deleting their folder', () => {
+    const p = createProject('Book', [file('text/main.tex'), file('text/a/one.tex'), file('text.tex')], 'text/main.tex', 'text/a/one.tex');
+    const moved = moveFile(p, 'text', 'book/text');
+    expect(moved).toMatchObject({ rootPath: 'book/text/main.tex', activePath: 'book/text/a/one.tex' });
+    expect(moved.files.map(f => f.path)).toEqual(['book/text/main.tex', 'book/text/a/one.tex', 'text.tex']);
+    expect(() => moveFile(p, 'text', 'text/a')).toThrow(/into itself/);
+    expect(deleteFile(p, 'text')).toMatchObject({ rootPath: 'text.tex', activePath: 'text.tex' });
+  });
+
+  it('collects dropped files and every part of dropped folders, without system files', async () => {
+    const entry = name => ({ name, isFile: true, isDirectory: false, file: done => done('content of ' + name) });
+    const folder = (name, children) => ({ name, isDirectory: true, createReader() {
+      const left = [...children];
+      return { readEntries: done => done(left.splice(0, 2)) };
+    } });
+    const drop = (...entries) => ({ items: [{ kind: 'string' }, ...entries.map(item => ({ kind: 'file',
+      webkitGetAsEntry: () => item.plain ? null : item, getAsFile: () => item }))] });
+    const thesis = folder('Thesis', [entry('main.tex'), entry('.DS_Store'), folder('.git', [entry('HEAD')]),
+      folder('parts', ['a.tex', 'b.tex', 'c.tex', 'd.tex', 'e.tex'].map(entry))]);
+    const { files, folder: name } = await droppedFiles(drop(thesis));
+    expect(name).toBe('Thesis');
+    expect(files.map(f => f.path)).toEqual(['Thesis/main.tex', ...['a', 'b', 'c', 'd', 'e'].map(part => 'Thesis/parts/' + part + '.tex')]);
+    expect(files[0].file).toBe('content of main.tex');
+    const plain = { name: 'x.tex', plain: true };
+    expect(await droppedFiles(drop(plain, thesis))).toMatchObject({ folder: null, files: [{ path: 'x.tex', file: plain }, ...files] });
+    await expect(droppedFiles(drop(folder('Home', Array.from({ length: 2001 }, (_, i) => entry(i + '.txt')))))).rejects.toThrow(/2000/);
+  });
+});
+
 describe('project bytes, search and compiler boundary', () => {
   it('preserves BOM, line endings, opaque binary and invalid UTF-8 on import', async () => {
     const folders = [
@@ -108,6 +156,7 @@ describe('project bytes, search and compiler boundary', () => {
       file('legacy.tex', new Uint8Array([255, 65])), file('raw', new Uint8Array([0, 65])),
     ]));
     await expect(importFolder([])).rejects.toThrow();
+    expect(await importFolder([...folders, upload('.DS_Store', bytes('x'), 'Thesis/text/.DS_Store'), upload('HEAD', bytes('x'), 'Thesis/.git/HEAD')])).toEqual(project);
     await expect(importFolder([...folders, upload('q', bytes('q'), 'Other/q')])).rejects.toThrow();
     expect(await readProjectFile(upload('plain', bytes('text')))).toEqual(file('plain', 'text'));
   });
@@ -127,15 +176,16 @@ describe('project bytes, search and compiler boundary', () => {
 
   it('passes relative paths and asset bytes unchanged and gives mixed-case roots a safe compiler basename', async () => {
     const png = file('art/plot.png', new Uint8Array([255, 0]));
-    const p = createProject('Book', [file('nested/root.tex'), png], 'nested/root.tex', png.path);
+    const whole = '\\documentclass{article}\n\\begin{document}\nText\r\n\\end{document}';
+    const p = createProject('Book', [file('nested/root.tex', whole), png], 'nested/root.tex', png.path);
     expect(await projectBuild(p)).toEqual({ mainPath: 'nested/root.tex', files: p.files });
-    const unusual = createProject('Book', [file('nested/ROOT.TEX'), file('nested/texure-root.tex'), png]);
+    const unusual = createProject('Book', [file('nested/ROOT.TEX', whole), file('nested/texure-root.tex'), png]);
     const build = await projectBuild(unusual);
     expect(build.mainPath).toBe('nested/texure-root_.tex');
-    expect(build.files.at(-1).content).toBe('nested/ROOT.TEX');
+    expect(build.files.at(-1).content).toBe(whole);
     expect(unusual.files).toHaveLength(3);
     await expect(projectBuild(empty())).rejects.toThrow(/root/);
-    await expect(projectBuild({ ...p, files: [file('../oops.tex')] })).rejects.toThrow(/relative/);
+    await expect(projectBuild({ ...p, files: [file('../oops.tex')] })).rejects.toThrow(/cannot be used/);
   });
 
   it('emits a ZIP with UTF-8 entry names and unmodified text and assets', async () => {

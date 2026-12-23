@@ -6,7 +6,8 @@ import { compareSource } from './documentDiff';
 const button = 'rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-50 disabled:opacity-50';
 const primary = 'rounded-md bg-blue-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50';
 
-export function DocumentTitle({ disabled, name, renaming, setRenaming, onRename }) {
+// `kind` is what has the name: a document or a project.
+export function DocumentTitle({ kind = 'document', disabled, name, renaming, setRenaming, onRename }) {
   const [draft, setDraft] = useState(name);
   const [invalid, setInvalid] = useState(false);
   const field = useRef(null);
@@ -22,8 +23,8 @@ export function DocumentTitle({ disabled, name, renaming, setRenaming, onRename 
   }, [renaming, name]);
 
   if (!renaming) return (
-    <h1 className="min-w-0 text-[15px] font-semibold leading-tight">
-      <button ref={trigger} type="button" aria-label="Rename document" disabled={disabled} title={name} onClick={() => setRenaming(true)}
+    <h1 aria-label={name} className="min-w-0 text-[15px] font-semibold leading-tight">
+      <button ref={trigger} type="button" aria-label={'Rename ' + kind} disabled={disabled} title={name} onClick={() => setRenaming(true)}
         className="flex max-w-full items-center gap-1.5 rounded px-1 text-left hover:bg-slate-100">
         <span className="truncate">{name}</span><Pencil size={13} aria-hidden="true" className="shrink-0 text-slate-500" />
       </button>
@@ -37,7 +38,7 @@ export function DocumentTitle({ disabled, name, renaming, setRenaming, onRename 
   };
   return (
     <div className="min-w-0">
-      <input ref={field} aria-label="Document name" aria-invalid={invalid || undefined}
+      <input ref={field} aria-label={kind === 'project' ? 'Project name' : 'Document name'} aria-invalid={invalid || undefined}
         aria-describedby={invalid ? 'document-name-error' : undefined} value={draft}
         onChange={(event) => { setDraft(event.target.value); setInvalid(false); }}
         onBlur={() => commit(false)}

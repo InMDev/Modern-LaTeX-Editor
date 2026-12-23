@@ -6,7 +6,7 @@ const marker = (page, number) => editor(page).getByRole('button', { name: 'Edit 
 const dialog = (page) => page.getByRole('dialog');
 test.beforeEach(async ({ page, context, baseURL }) => {
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
 });
 
 test('visual footnotes preserve a selected phrase, cancel cleanly, and edit by keyboard', async ({ page }) => {

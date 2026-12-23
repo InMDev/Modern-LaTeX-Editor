@@ -62,7 +62,7 @@ export async function documentProject(name, source, loadImage = getImageRecord) 
   for (const { id } of references) {
     if (paths.has(id)) continue;
     const record = await loadImage(id);
-    if (!record?.blob) throw new Error('A referenced image is missing from this browser. Restore it before sharing.');
+    if (!record?.blob) throw new Error('A referenced image is missing from this browser. Insert it again and retry.');
     const ext = /\.(png|jpe?g|gif|bmp|webp|pdf|svg)$/i.exec(record.name)?.[1] ||
       ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg' })[record.type] || 'bin';
     const path = 'assets/image-' + (files.length + 1) + '.' + ext.toLowerCase();

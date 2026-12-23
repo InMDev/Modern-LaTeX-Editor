@@ -16,7 +16,7 @@ async function paste(page, plain, html) {
 test.beforeEach(async ({ page, context, baseURL }) => {
   await blockExternalRequests(page, context, baseURL);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await source(page).fill(doc('BeforeAfter'));
   await expect(editor(page)).toHaveText('BeforeAfter');
   await caretAfter(page, 'Before');

@@ -205,7 +205,8 @@ export function createBrowserCompiler({
         const pdf = result?.pdf;
         if (!result?.success || !pdf || !pdf.byteLength) {
           throw new BrowserCompileError(
-            `LaTeX compilation failed (exit code ${result?.exitCode ?? 'unknown'}).`,
+            /^No pages of output/m.test(log) ? 'The document has no text to print yet, so there is no PDF.' :
+              `LaTeX compilation failed (exit code ${result?.exitCode ?? 'unknown'}).`,
             { log: log || 'The compiler returned no log output.', reason: 'latex' },
           );
         }

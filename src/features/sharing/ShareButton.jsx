@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Share2 } from 'lucide-react';
 import { useModalDialog } from '../compiler/useModalDialog';
+import { headerIcon } from '../Toolbar/WorkspaceHeader';
 
 function ShareDialog({ getProject, onClose }) {
   const ref = useModalDialog();
@@ -37,12 +38,12 @@ function ShareDialog({ getProject, onClose }) {
     <div className="mt-4"><button className="rounded border px-3 py-1.5 text-sm" onClick={onClose}>Close</button></div>
   </dialog>;
 }
-export default function ShareButton({ getProject, document = false, disabled }) {
+export default function ShareButton({ getProject, label = 'Share project', disabled }) {
   const [open, setOpen] = useState(false);
-  const label = document ? 'Share document' : 'Share project';
-  return <><button type="button" title={label} aria-label={label} disabled={disabled} onClick={() => setOpen(true)}
-    className={document ? 'inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100' :
-      'rounded border border-slate-300 px-2.5 py-1.5 text-sm font-medium hover:bg-slate-50'}>
-    {document ? <Share2 size={18} aria-hidden="true" /> : label}</button>
-    {open && <ShareDialog getProject={getProject} onClose={() => setOpen(false)} />}</>;
+  return <>
+    <button type="button" title={label} aria-label={label} disabled={disabled} onClick={() => setOpen(true)} className={headerIcon}>
+      <Share2 size={18} aria-hidden="true" />
+    </button>
+    {open && <ShareDialog getProject={getProject} onClose={() => setOpen(false)} />}
+  </>;
 }

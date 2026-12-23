@@ -26,7 +26,14 @@ const normalizeProse = (out) => {
   out = out.replace(/\\mintinline(?:\[[^\]]*\])?\{([^}]*)\}\{([\s\S]*?)\}/g, (_, _lang, code) => {
     return `\\texttt{${escapeLatex(String(code || ''))}}`;
   });
+  // The browser compiler has no minted package. Its code blocks become listings.
   out = out.replace(/^\s*\\usepackage(?:\[[^\]]*\])?\{minted\}\s*$/gmi, '');
+  out = out.replace(/\\usepackage(\[[^\]]*\])?\{([^{}]*)\}/g, (command, options = '', names) => {
+    const others = names.split(',').filter((name) => name.trim() && name.trim() !== 'minted');
+    if (others.length === names.split(',').length) return command;
+    return others.length ? `\\usepackage${options}{${others.join(',')}}` : '';
+  });
+  out = out.replace(/\\(?:setminted(?:inline)?|usemintedstyle)(?:\[[^\]]*\])?\{[^{}]*\}/g, '');
 
   return out;
 };

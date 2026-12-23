@@ -15,10 +15,10 @@ function bibliographySelection(project, field) {
   return { path: active.path, source: active.content, start: offsets.toSource(field.selectionStart), end: offsets.toSource(field.selectionEnd) };
 }
 
-function LibraryDialog({ project, applyProject, initialSelection, onSelectRange, onClose }) {
+export default function BibliographyDialog({ project, applyProject, sourceRef, onSelectRange, onClose }) {
   const dialog = useModalDialog();
   const fileInput = useRef(null);
-  const [selection, setSelection] = useState(initialSelection);
+  const [selection, setSelection] = useState(() => bibliographySelection(project, sourceRef.current));
   const [target, setTarget] = useState(() => defaultBibPath(project));
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
@@ -154,17 +154,4 @@ function LibraryDialog({ project, applyProject, initialSelection, onSelectRange,
       </>}
     </fieldset>}
   </dialog>;
-}
-
-export default function BibliographyControls({ project, applyProject, sourceRef, onSelectRange }) {
-  const [open, setOpen] = useState(() => new URLSearchParams(location.search).has('bibliography'));
-  const selection = useRef(null);
-  return <>
-    <button type="button" className={button} onMouseDown={event => event.preventDefault()} onClick={() => {
-      selection.current = bibliographySelection(project, sourceRef.current);
-      setOpen(true);
-    }}>Bibliography</button>
-    {open && <LibraryDialog project={project} applyProject={applyProject} initialSelection={selection.current}
-      onSelectRange={onSelectRange} onClose={() => setOpen(false)} />}
-  </>;
 }

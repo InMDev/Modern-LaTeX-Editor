@@ -1,7 +1,7 @@
 export function validatePath(path) {
   if (typeof path !== 'string' || /[\\:\p{Cc}\uD800-\uDFFF]/u.test(path) ||
       path.split('/').some(part => !part || part === '.' || part === '..')) {
-    throw new Error('Enter a relative path with a filename. Empty components, backslashes and parent paths are invalid.');
+    throw new Error('"' + path + '" cannot be used as a file name. Use a name such as intro.tex or chapters/intro.tex, without backslashes, colons or "..".');
   }
   return path;
 }
@@ -41,23 +41,37 @@ export function createProject(name, files, rootPath, activePath) {
 
 export function addFiles(project, files) {
   if (!files.length) return project;
-  return createProject(project.name, [...project.files, ...files], project.rootPath, files[0].path);
+  return createProject(project.name, [...project.files, ...files], project.rootPath, (files.find(isTexFile) ?? files[0]).path);
 }
 
+// A path of a folder stands for everything in it.
+const covers = (path, other) => other === path || other.startsWith(path + '/');
+
 export function moveFile(project, from, to) {
-  const file = project.files.find(entry => entry.path === from);
-  if (!file) throw new Error('File no longer exists: ' + from);
+  if (!project.files.some(file => covers(from, file.path))) throw new Error('File no longer exists: ' + from);
   if (to === from) return project;
-  const files = project.files.map(entry => entry === file ? { ...file, path: to } : entry);
-  const root = project.rootPath === from ? (isTexFile({ ...file, path: to }) ? to : null) : project.rootPath;
-  return createProject(project.name, files, root, project.activePath === from ? to : project.activePath);
+  if (to.startsWith(from + '/') && !project.files.some(file => file.path === from)) throw new Error('A folder cannot move into itself.');
+  const moved = path => covers(from, path) ? to + path.slice(from.length) : path;
+  const files = project.files.map(file => covers(from, file.path) ? { ...file, path: moved(file.path) } : file);
+  const root = files.find((file, i) => project.files[i].path === project.rootPath);
+  return createProject(project.name, files, root && isTexFile(root) ? root.path : null, moved(project.activePath));
 }
 
 export function deleteFile(project, path) {
-  const files = project.files.filter(file => file.path !== path);
-  return createProject(project.name, files, project.rootPath === path ? null : project.rootPath,
-    project.activePath === path ? null : project.activePath);
+  const kept = file => file !== null && !covers(path, file) ? file : null;
+  return createProject(project.name, project.files.filter(file => kept(file.path)), kept(project.rootPath), kept(project.activePath));
 }
+
+// The path that a name typed in the sidebar stands for. A name can start with folders, and "/" starts at the top.
+export function namedPath(input, folder, extension) {
+  const typed = input.trim();
+  const path = typed.startsWith('/') ? typed.slice(1) : (folder && folder + '/') + typed;
+  const name = path.split('/').pop();
+  return name && !name.includes('.') ? path + extension : path;
+}
+
+// What the system and version control keep in a folder is not part of the document.
+export const isClutter = path => path.split('/').some(part => /^(?:\.DS_Store|Icon\r|\.git|\.svn|__MACOSX|Thumbs\.db)$/.test(part));
 
 export function searchProject(files, query, limit = 200) {
   const matches = [];
@@ -91,7 +105,7 @@ export async function readProjectFile(file, path = file.name) {
 }
 
 export async function importFolder(selection) {
-  const files = Array.from(selection);
+  const files = Array.from(selection).filter(file => !isClutter(file.webkitRelativePath));
   const name = files[0]?.webkitRelativePath.split('/')[0];
   if (!name) throw new Error('Choose a folder containing files.');
   const prefix = name + '/';

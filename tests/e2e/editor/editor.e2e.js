@@ -33,7 +33,7 @@ test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
     blocked.push(socket.url());
     await socket.close();
   });
-  await page.goto('/');
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page).toHaveTitle('Modern LaTex');
   await expect(page.getByRole('button', { name: 'File menu' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Split', exact: true })).toBeVisible();
@@ -138,7 +138,7 @@ test('File menu exposes document and project actions and Settings remembers the 
 
   await openMenu();
   const items = menu.getByRole('menuitem');
-  const labels = ['Open', 'Project mode', 'Project bibliography', 'Save', 'Export PDF', 'Export accessible HTML', 'Settings'];
+  const labels = ['Open', 'Save', 'Export PDF', 'Export accessible HTML', 'Project mode', 'Project bibliography', 'Settings'];
   await expect(items).toHaveCount(labels.length);
   for (const [index, label] of labels.entries()) await expect(items.nth(index)).toContainText(label);
   await page.screenshot({ path: testInfo.outputPath('file-menu.png') });

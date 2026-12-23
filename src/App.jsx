@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import katex from 'katex';
 import { siunitxPreviewMode, siunitxMathTex } from './lib/siunitx';
 import { DEFAULT_LATEX } from './constants/math';
@@ -6,18 +7,24 @@ import { formatInlineSelection } from './lib/formatInlineSelection';
 import { spreadsheetRows, spreadsheetHtml } from './lib/spreadsheet';
 import { slashCommandRange, matchSlashCommands } from './lib/slashCommands';
 import { visualShortcut } from './lib/visualShortcuts';
-import { formatListSelection, rangeSelectsBlockContent } from './lib/formatList';
+import { absorb, amend, createHistory, joinRootChanges, placeOfChange, record, recordTyping, replay, travel } from './features/source/fileHistory';
+import { useHistoryKeys } from './features/source/useHistoryKeys';
+import { formatBlocks, rangeSelectsBlockContent } from './lib/formatList';
 import { codeBlockToDelete, moveAcrossCodeBlock } from './lib/codeBlockEditing';
-import { ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
+import { ENABLE_SHARING, ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
 import {
-  Code, Download, NotebookPen, Image as ImageIcon, Minus, X, FileUp, Save, ImagePlus, RotateCw, Settings, History, Search
+  Code, Download, Image as ImageIcon, X, FileUp, Save, ImagePlus, FileCode2, FolderOpen, BookMarked, RotateCw, Settings, History, Search
 } from 'lucide-react';
 import TikzDialog from './features/tikz/TikzDialog';
 import FootnoteDialog from './features/documents/FootnoteDialog';
 import RibbonToolbar from './features/Toolbar/RibbonToolbar';
-import DropdownMenu from './features/Toolbar/DropdownMenu';
-import { PageLayoutControls, PageRuler, pageStyle } from './features/layout/PageLayoutControls';
-import { readPageLayout, pageLayoutEdit } from './features/layout/pageLayout';
+import WorkspaceHeader, { headerIcon } from './features/Toolbar/WorkspaceHeader';
+import { LayoutTab } from './features/layout/LayoutTab';
+import { PageRuler, VerticalRuler, pageStyle } from './features/layout/PageRuler';
+import { PageSetupDialog } from './features/layout/PageSetupDialog';
+import { ParagraphDialog } from './features/layout/ParagraphDialog';
+import { changesPageLayout, pageLayoutEdit, readPageLayout, samePageLayout } from './features/layout/pageLayout';
+import { readParagraphFormat, writeParagraphFormat } from './lib/paragraphFormat';
 import LatexSourceEditor from './features/source/LatexSourceEditor';
 import {
   escapeLatex,
@@ -25,6 +32,7 @@ import {
   fetchWithTimeout,
   readJSONSafe,
   splitLatexDocument,
+  replaceDocumentBody,
   latexToHtml,
   tikzImage,
   buildCodeBlockHtml,
@@ -85,17 +93,37 @@ export default function LiveLatexEditor() {
   if (initialWorkspace === undefined) {
     return <p role="status" className="p-4 text-sm text-slate-600">Opening document…</p>;
   }
-  return <Editor initialWorkspace={initialWorkspace} />;
+  return <DocumentEditor initialWorkspace={initialWorkspace} />;
 }
 
-function Editor({ initialWorkspace }) {
+function DocumentEditor({ initialWorkspace }) {
   const draft = initialWorkspace?.draft?.doc;
   const [latexCode, setLatexCode] = useState(draft?.source ?? DEFAULT_LATEX);
-  const pageLayout = useMemo(() => readPageLayout(latexCode), [latexCode]);
-  const [htmlContent, setHtmlContent] = useState("");
-  const [activeTab, setActiveTab] = useState('both'); 
-  const [sourceToolsOpen, setSourceToolsOpen] = useState(false);
+  const [docName, setDocName] = useState(draft?.name ?? DEFAULT_NAME);
+  const [view, setView] = useState('both');
   const [selectionRequest, setSelectionRequest] = useState(null);
+  const documents = useDocumentWorkspace({ name: docName, source: latexCode }, initialWorkspace);
+  return <Editor latexCode={latexCode} setLatexCode={setLatexCode} docName={docName} setDocName={setDocName} documents={documents}
+    activeTab={view} setActiveTab={setView} selectionRequest={selectionRequest} setSelectionRequest={setSelectionRequest} />;
+}
+
+// The source and visual panes. The host owns the text: a single document passes `documents` for its name, history and
+// autosave, and a project passes `projectFile` for the file picked in its sidebar.
+export function Editor({ latexCode, setLatexCode, docName, setDocName, documents, projectFile,
+  activeTab, setActiveTab, selectionRequest, setSelectionRequest, sourceRef }) {
+  // A chapter has no preamble. Its page is set up in the project's root file.
+  const pageRoot = projectFile?.root && !splitLatexDocument(latexCode).preamble ? projectFile.root : null;
+  const pageSource = pageRoot?.content ?? latexCode;
+  const chapterSetsPage = Boolean(pageRoot) && changesPageLayout(latexCode);
+  const pageLayout = useMemo(() => chapterSetsPage ? null : readPageLayout(pageSource), [chapterSetsPage, pageSource]);
+  const [paragraph, setParagraph] = useState(null);
+  const [sectionColumns, setSectionColumns] = useState(null);
+  const [layoutDialog, setLayoutDialog] = useState(null); // page | paragraph
+  const [showRuler, setShowRuler] = useState(() => {
+    try { return localStorage.getItem('texure.ruler') !== 'false'; } catch { return true; }
+  });
+  const [htmlContent, setHtmlContent] = useState("");
+  const [sourceToolsOpen, setSourceToolsOpen] = useState(false);
   const sourceToolsTrigger = useRef(null);
   function showSource() {
     setActiveTab(current => current === 'both' ? current : 'latex');
@@ -121,18 +149,17 @@ function Editor({ initialWorkspace }) {
   const sourcePaneRef = useRef(null);
   const visualEditorRef = useRef(null);
   const visualScrollRef = useRef(null);
-  const lastSource = useRef(null); 
+  // The visual page and the source that it shows, whichever of the two was written from the other.
   const lastVisualSync = useRef({ root: null, latex: null });
   const texureImageUrlCache = useRef(new Map());
   const savedSelectionRef = useRef(null);
   const inlineCodeArmedRef = useRef(false);
-  const selectionMarkedRef = useRef(false);
   const mathControlWordEndRef = useRef(null);
-  const visualHistoryRef = useRef({ undo: [], redo: [], base: null, group: null, restoring: false });
-  const runVisualHistoryRef = useRef(() => false);
-  // The value React last wrote into the source textarea. Native undo steps
-  // recorded before that write no longer match the text, so they must not run.
-  const sourceFenceRef = useRef({ value: latexCode, userValue: latexCode, redoable: 0 });
+  // One history for both panes. A project keeps it while another file is open.
+  const historyRef = useRef(null);
+  historyRef.current ??= projectFile?.history ?? createHistory(latexCode);
+  const runHistoryRef = useRef(() => false);
+  const [historyEnds, setHistoryEnds] = useState({ undo: false, redo: false });
   const [isInlineCodeActive, setIsInlineCodeActive] = useState(false);
   const [selectionMarks, setSelectionMarks] = useState({});
   const [selectionFont, setSelectionFont] = useState(null);
@@ -150,21 +177,16 @@ function Editor({ initialWorkspace }) {
   const [compileSummary, setCompileSummary] = useState('');
   const [activeFileHandle, setActiveFileHandle] = useState(null);
   const [activeFilePath, setActiveFilePath] = useState('');
-  const [docName, setDocName] = useState(draft?.name ?? DEFAULT_NAME);
   const [renaming, setRenaming] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [documentBusy, setDocumentBusy] = useState(false);
   const documentAction = useRef(false);
-  const documents = useDocumentWorkspace({ name: docName, source: latexCode }, initialWorkspace);
   const [saving, setSaving] = useState(false);
   const [imageImportOpen, setImageImportOpen] = useState(false);
   const [imageImportUrl, setImageImportUrl] = useState('');
   const [imageImportBusy, setImageImportBusy] = useState(false);
   const [diagram, setDiagram] = useState(null);
   const [footnote, setFootnote] = useState(null);
-  const [spacingInsertOpen, setSpacingInsertOpen] = useState(false);
-  const [spacingInsertMode, setSpacingInsertMode] = useState('hspace'); // hspace | vspace
-  const [spacingInsertLen, setSpacingInsertLen] = useState('1em');
   const [selectedImageKey, setSelectedImageKey] = useState('');
   const selectedImageElRef = useRef(null);
   const pendingImageDragCleanupRef = useRef(null);
@@ -172,7 +194,9 @@ function Editor({ initialWorkspace }) {
   const [imageOverlayRect, setImageOverlayRect] = useState(null);
   const lintTimer = useRef(null);
   const lintReqId = useRef(0);
-  const { compilerMode, selectCompilerMode, localCompilerUrl, changeLocalCompilerUrl } = useCompilerPreferences();
+  const { compilerMode: preferredCompiler, selectCompilerMode, localCompilerUrl, changeLocalCompilerUrl } = useCompilerPreferences();
+  // Projects only build in the browser, so a chapter is never sent to a compiler service saved in the preferences.
+  const compilerMode = projectFile ? 'wasm' : preferredCompiler;
   const diagnosticItems = React.useMemo(() =>
     logSource?.original === latexCode && logSource.mode === compilerMode
       ? compilerDiagnostics(logText, latexCode, logSource.compiled, logSource.root) : [],
@@ -200,7 +224,6 @@ function Editor({ initialWorkspace }) {
 
   const applyDocument = (doc) => {
     setSelectionRequest(null);
-    lastSource.current = null;
     savedSelectionRef.current = null;
     setRenaming(false);
     setLatexCode(doc.source);
@@ -214,7 +237,8 @@ function Editor({ initialWorkspace }) {
       visualEditorRef.current.innerHTML = html;
       numberFootnotes(visualEditorRef.current);
     }
-    resetVisualHistory(visualEditorRef.current);
+    Object.assign(historyRef.current, createHistory(doc.source));
+    settleHistory(visualEditorRef.current, doc.source);
     clearImageSelection();
   };
 
@@ -291,13 +315,7 @@ function Editor({ initialWorkspace }) {
     const previous = lastVisualSync.current;
     // Preserve the live DOM, selection and native undo history while the same
     // visual surface remains mounted and its source has not changed externally.
-    if (root && root === previous.root &&
-        (lastSource.current === 'visual' || previous.latex === latexCode)) {
-      lastSource.current = null;
-      lastVisualSync.current = { root, latex: latexCode };
-      return;
-    }
-    lastSource.current = null;
+    if (root && root === previous.root && root === historyRef.current.root && previous.latex === latexCode) return;
     lastVisualSync.current = { root, latex: latexCode };
     const newHtml = sanitizeEditorHtml(latexToHtml(latexCode));
     if (!root || root.innerHTML !== newHtml) {
@@ -308,17 +326,12 @@ function Editor({ initialWorkspace }) {
         numberFootnotes(root);
       }
     }
-    resetVisualHistory(root);
+    settleHistory(root, latexCode);
     syncVisualFormatting();
   }, [latexCode, activeTab, splitPreviewMode]);
 
-  useEffect(() => {
-    const fence = sourceFenceRef.current;
-    if (latexCode === fence.userValue) return;
-    fence.value = latexCode;
-    fence.userValue = latexCode;
-    fence.redoable = 0;
-  }, [latexCode]);
+  // The page goes away with the editor, but the history stays with the file.
+  useEffect(() => () => { Object.assign(historyRef.current, { root: null, group: null }); }, []);
 
   useEffect(() => {
     const isNativeHistoryField = (el) => {
@@ -339,29 +352,26 @@ function Editor({ initialWorkspace }) {
       const target = ev.target;
       if (root && root.contains(active) && !isNativeHistoryField(active)) {
         ev.preventDefault();
-        runVisualHistoryRef.current(ev.inputType === 'historyUndo' ? 'undo' : 'redo');
+        runHistoryRef.current(ev.inputType === 'historyUndo' ? 'undo' : 'redo', 'visual');
         return;
       }
       // Chrome keeps one undo stack per document, so the next step may belong
       // to a different editor than the focused one.
-      if (!active || !(active === target || active.contains?.(target))) {
-        ev.preventDefault();
-        return;
-      }
-      if (active.getAttribute?.('aria-label') === 'LaTeX source') {
-        const fence = sourceFenceRef.current;
-        const atFence = active.value === String(fence.value).replace(/\r\n?/g, '\n');
-        if (ev.inputType === 'historyUndo' ? atFence : fence.redoable <= 0) ev.preventDefault();
-      }
+      if (!active || !(active === target || active.contains?.(target))) ev.preventDefault();
     };
+    let paragraphSync = 0;
     const onSelectionChange = () => {
       const root = visualEditorRef.current;
-      const h = visualHistoryRef.current;
-      if (!root || !h.base || h.base.root !== root || h.restoring) return;
+      // The ribbon and ruler follow the caret however it moves, once per frame.
+      cancelAnimationFrame(paragraphSync);
+      paragraphSync = requestAnimationFrame(syncParagraph);
+      const h = historyRef.current;
+      if (!root || h.root !== root || h.restoring) return;
       const selection = captureVisualSelection(root);
       if (!selection) return;
-      if (h.group && !sameVisualSelection(selection, h.group.after)) h.group = null;
-      h.base.selection = selection;
+      // Typing ends when the caret moves. A drag or a visit to a field ends by itself.
+      if (h.group?.kind && h.group.pane !== 'source' && !sameVisualSelection(selection, h.group.after)) h.group = null;
+      h.now.selection = selection;
     };
     const onCompositionEnd = (ev) => {
       const root = visualEditorRef.current;
@@ -371,26 +381,13 @@ function Editor({ initialWorkspace }) {
     document.addEventListener('selectionchange', onSelectionChange);
     document.addEventListener('compositionend', onCompositionEnd, true);
     return () => {
+      cancelAnimationFrame(paragraphSync);
       document.removeEventListener('beforeinput', onBeforeInput, true);
       document.removeEventListener('selectionchange', onSelectionChange);
       document.removeEventListener('compositionend', onCompositionEnd, true);
     };
   }, []);
 
-  const VISUAL_HISTORY_LIMIT = 100;
-  // innerHTML is UTF-16, so two bytes per code unit across undo and redo.
-  const VISUAL_HISTORY_BYTES = 32 * 1024 * 1024;
-
-  const trimVisualHistory = (h) => {
-    const entryBytes = (entry) => (entry.html.length + (entry.originalSource?.length || 0)) * 2;
-    let bytes = 0;
-    for (const entry of h.undo) bytes += entryBytes(entry);
-    for (const entry of h.redo) bytes += entryBytes(entry);
-    while (h.undo.length && (h.undo.length > VISUAL_HISTORY_LIMIT || bytes > VISUAL_HISTORY_BYTES)) {
-      bytes -= entryBytes(h.undo.shift());
-    }
-    while (h.redo.length && bytes > VISUAL_HISTORY_BYTES) bytes -= entryBytes(h.redo.shift());
-  };
   const OPEN_MATH_EDITOR = '.math-inline input, .math-inline textarea, .math-block textarea';
 
   const nodePath = (root, node) => {
@@ -476,26 +473,39 @@ function Editor({ initialWorkspace }) {
 
   // Local image URLs, draggable flags and transform styles are derived from
   // data attributes and re-resolved asynchronously, so they are not part of an edit.
+  // Neither is markup that the browser leaves behind and a page drawn again does not have.
   const visualHistoryKey = (html) => {
-    if (!html.includes('<img')) return html;
     const template = document.createElement('template');
     template.innerHTML = html;
+    for (const el of template.content.querySelectorAll('[style]')) {
+      const style = Array.from(el.style, name => name + ':' + el.style.getPropertyValue(name)).sort().join(';');
+      if (style) el.setAttribute('style', style);
+      else el.removeAttribute('style');
+    }
+    for (const link of template.content.querySelectorAll('a')) ['target', 'rel'].forEach(name => link.removeAttribute(name));
     for (const img of template.content.querySelectorAll('img')) {
       if (img.hasAttribute('data-texure-image-id')) {
         img.removeAttribute('src');
         img.removeAttribute('draggable');
+      } else if (img.hasAttribute('data-texure-image-path')) {
+        img.setAttribute('src', img.getAttribute('data-texure-image-path'));
+        img.removeAttribute('data-texure-image-path');
+        img.removeAttribute('draggable');
       }
-      if (img.hasAttribute('data-texure-img-width')) img.removeAttribute('style');
+      if (img.hasAttribute('data-texure-img-width') || img.hasAttribute('data-texure-img-options')) img.removeAttribute('style');
     }
     return template.innerHTML;
   };
 
-  const sameVisualContent = (a, b) => a === b || visualHistoryKey(a) === visualHistoryKey(b);
+  const sameVisualContent = (a, b) => {
+    if (a === b) return true;
+    const [text, other] = [a, b].map(html => html.replace(/<[^>]*>/g, ''));
+    return text === other && visualHistoryKey(a) === visualHistoryKey(b);
+  };
 
   const rebaseVisualHistory = (root) => {
-    const h = visualHistoryRef.current;
-    if (!root || !h.base || h.base.root !== root) return;
-    if (sameVisualContent(root.innerHTML, h.base.html)) h.base = { ...h.base, html: root.innerHTML };
+    const h = historyRef.current;
+    if (h.root === root && h.now.html !== null && sameVisualContent(root.innerHTML, h.now.html)) h.now.html = root.innerHTML;
   };
 
   const hydrateRestoredImages = (root) => {
@@ -504,44 +514,56 @@ function Editor({ initialWorkspace }) {
     if (pending?.then) pending.then(() => rebaseVisualHistory(root), () => {});
   };
 
-  const resetVisualHistory = (root) => {
-    visualHistoryRef.current = {
-      undo: [],
-      redo: [],
-      base: root ? { root, html: root.innerHTML, selection: captureVisualSelection(root), originalSource: latexCodeRef.current } : null,
-      group: null,
-      restoring: false,
-    };
+  const showHistoryEnds = () => {
+    const { undo, redo } = historyRef.current;
+    const next = { undo: undo.length > 0, redo: redo.length > 0 };
+    setHistoryEnds(ends => ends.undo === next.undo && ends.redo === next.redo ? ends : next);
   };
 
-  const recordVisualChange = (root, inputType) => {
-    const h = visualHistoryRef.current;
+  // The page now shows `source`. Text that this history has not seen was written by something else.
+  const settleHistory = (root, source) => {
+    const h = historyRef.current;
+    absorb(h, source);
+    h.root = root;
+    if (root) h.now = { ...h.now, html: root.innerHTML, selection: captureVisualSelection(root) };
+    showHistoryEnds();
+  };
+
+  // Calls that share a `gesture` object are one step, like a drag or a visit to a number field.
+  const recordVisualChange = (root, inputType, gesture) => {
+    const h = historyRef.current;
     if (h.restoring) return;
-    if (!h.base || h.base.root !== root) {
-      resetVisualHistory(root);
+    const source = latexCodeRef.current;
+    if (h.root !== root) {
+      settleHistory(root, source);
       return;
     }
+    h.seen = source;
     // An open equation editor is transient and owns handlers innerHTML cannot
     // restore; its committed result is recorded when it closes.
     if (root.querySelector(OPEN_MATH_EDITOR)) return;
     const html = root.innerHTML;
-    if (sameVisualContent(html, h.base.html)) {
-      h.base = { ...h.base, html };
+    if (h.now.html !== null && sameVisualContent(html, h.now.html)) {
+      h.now.html = html;
       return;
     }
     const kind = /^insert(Text|CompositionText)$/.test(inputType || '') || inputType === 'compositionend'
       ? 'insert'
       : /^delete(Content|Word)/.test(inputType || '') ? inputType : null;
     const now = Date.now();
-    const continues = !!kind && !!h.group && h.group.kind === kind && now - h.group.time < 1000;
-    if (!continues) {
-      h.undo.push({ html: h.base.html, selection: h.base.selection, originalSource: h.base.originalSource });
-    }
-    h.redo = [];
-    trimVisualHistory(h);
+    const continues = gesture ? h.group === gesture
+      : !!kind && h.group?.kind === kind && h.group.pane !== 'source' && now - h.group.time < 1000;
     const after = captureVisualSelection(root);
-    h.base = { root, html, selection: after };
-    h.group = kind ? { kind, time: now, after } : null;
+    record(h, { source, html, selection: after }, { pane: 'visual', continues, group: gesture || (kind ? { kind, time: now, after } : null) });
+    showHistoryEnds();
+  };
+
+  // A change to the source that leaves the page content alone, such as its margins, is a step in the same history.
+  const recordSourceEdit = ({ source, rootChange }, gesture) => {
+    const h = historyRef.current;
+    record(h, { ...h.now, source: source ?? h.now.source, html: h.root ? h.root.innerHTML : h.now.html },
+      { pane: 'visual', continues: !!gesture && h.group === gesture, group: gesture || null, rootChange });
+    showHistoryEnds();
   };
 
   const applyVisualSourceEdit = ({ start, end, text }, gesture) => {
@@ -556,30 +578,25 @@ function Editor({ initialWorkspace }) {
       const direction = input.selectionDirection;
       input.setRangeText(text.replace(/\r\n?/g, '\n'), displayStart, displayEnd, 'preserve');
       if (direction === 'backward') input.setSelectionRange(input.selectionStart, input.selectionEnd, direction);
+      // React compares the next edit with the last value it saw being set, and setRangeText bypasses that.
+      input.value = input.value;
     }
-    const h = visualHistoryRef.current;
-    if (h.base) {
-      if (!gesture || h.group !== gesture) {
-        h.undo.push({ html: h.base.html, selection: h.base.selection, originalSource: source });
-      }
-      h.redo = [];
-      h.group = gesture || null;
-      h.base = { ...h.base, html: h.base.root.innerHTML, originalSource: next };
-      trimVisualHistory(h);
-    }
-    lastSource.current = 'visual';
+    recordSourceEdit({ source: next }, gesture);
+    lastVisualSync.current.latex = next;
     latexCodeRef.current = next;
     setLatexCode(next);
   };
 
-  const changePageLayout = (field, value, gesture) => {
-    const source = latexCodeRef.current;
-    const model = source === latexCode ? pageLayout : readPageLayout(source);
-    const edit = pageLayoutEdit(source, model, field, value);
-    if (edit) {
-      applyVisualSourceEdit(edit, gesture);
-      setImageOverlayTick(t => t + 1);
-    }
+  const changePageLayout = (patch, gesture) => {
+    const source = pageRoot ? pageRoot.read() : latexCodeRef.current;
+    const edit = pageLayoutEdit(source, source === pageSource ? pageLayout : readPageLayout(source), patch);
+    if (!edit) return;
+    if (pageRoot) {
+      const next = source.slice(0, edit.start) + edit.text + source.slice(edit.end);
+      recordSourceEdit({ rootChange: { path: pageRoot.path, before: source, after: next } }, gesture);
+      pageRoot.write(next);
+    } else applyVisualSourceEdit(edit, gesture);
+    setImageOverlayTick(t => t + 1);
   };
 
   const openDiagram = marker => {
@@ -614,7 +631,7 @@ function Editor({ initialWorkspace }) {
   // For DOM setup that is part of an already recorded edit, so it must not
   // become a step of its own or discard redo.
   const syncVisualWithoutHistory = (target) => {
-    const h = visualHistoryRef.current;
+    const h = historyRef.current;
     const wasRestoring = h.restoring;
     h.restoring = true;
     try {
@@ -623,64 +640,128 @@ function Editor({ initialWorkspace }) {
       h.restoring = wasRestoring;
     }
     const root = visualEditorRef.current;
-    if (root && h.base && h.base.root === root) h.base = { ...h.base, html: root.innerHTML };
+    if (root && h.root === root) h.now = { ...h.now, html: root.innerHTML, source: latexCodeRef.current };
   };
 
   const breakVisualHistoryGroup = () => {
-    visualHistoryRef.current.group = null;
+    historyRef.current.group = null;
   };
 
-  const runVisualHistory = (direction) => {
+  const isOnScreen = (element) => {
+    const [box, pane] = [element, visualScrollRef.current].map(item => item?.getBoundingClientRect());
+    return !box || !pane || (box.bottom > pane.top && box.top < pane.bottom);
+  };
+
+  // Puts the caret at the first block with other text than on the page before, or else with another look.
+  const placeCaretAtChange = (root, previousHtml) => {
+    const template = document.createElement('template');
+    template.innerHTML = previousHtml;
+    const before = template.content.childNodes;
+    const firstChange = read => Array.from(root.childNodes).findIndex((node, i) => !before[i] || read(node) !== read(before[i]));
+    let at = firstChange(node => node.textContent.trim());
+    if (at < 0) at = firstChange(node => node.outerHTML ?? '');
+    if (at < 0) at = root.childNodes.length - 1;
+    root.focus();
+    if (at < 0) return;
+    const block = root.childNodes[at];
+    const range = document.createRange();
+    if (block.nodeType === 1 && block.matches('[contenteditable="false"]')) range.setStartAfter(block);
+    else range.selectNodeContents(block);
+    range.collapse(false);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  };
+
+  // Takes back or repeats the last step in this file, whichever pane it was made in. The caret goes to the place that
+  // changed, in the pane that has the focus.
+  const runHistory = (direction, wantedPane) => {
     const root = visualEditorRef.current;
-    const h = visualHistoryRef.current;
-    if (!root || !h.base || h.base.root !== root || h.restoring) return false;
-    if (root.querySelector(OPEN_MATH_EDITOR)) return false;
-    recordVisualChange(root);
-    const from = direction === 'undo' ? h.undo : h.redo;
-    const to = direction === 'undo' ? h.redo : h.undo;
-    const entry = from.pop();
-    if (!entry) return false;
-    to.push({ html: h.base.html, selection: captureVisualSelection(root), originalSource: h.base.originalSource });
-    trimVisualHistory(h);
+    const input = sourcePaneRef.current?.querySelector('textarea[aria-label="LaTeX source"]');
+    const h = historyRef.current;
+    if (h.restoring) return false;
+    if (root) {
+      if (h.root !== root || root.querySelector(OPEN_MATH_EDITOR)) return false;
+      if (h.now.html !== null) recordVisualChange(root);
+    }
+    // This step's own change to the root file, while the file still has it.
+    const rootAfter = ({ rootChange }) => {
+      const file = projectFile?.root;
+      if (!rootChange || file?.path !== rootChange.path) return null;
+      const [now, then] = direction === 'undo' ? [rootChange.after, rootChange.before] : [rootChange.before, rootChange.after];
+      return replay(file.read(), now, then);
+    };
+    const { source: previous, html: previousHtml } = h.now;
+    const pageBefore = root?.innerHTML;
+    // Margins that another file has set since cover those of a step from the Layout tab. Taking them back shows nothing.
+    const looksSame = (a, b) => splitLatexDocument(a).body === splitLatexDocument(b).body && samePageLayout(a, b);
+    const entry = travel(h, direction, root && captureVisualSelection(root), state => {
+      if (state.source !== previous && (state.pane === 'source' || !looksSame(state.source, previous))) return true;
+      if (root && state.html !== null && previousHtml !== null && !sameVisualContent(state.html, previousHtml)) return true;
+      const next = rootAfter(state);
+      return next !== null && !looksSame(next, projectFile.root.read());
+    });
+    if (!entry) {
+      showHistoryEnds();
+      return false;
+    }
+    if (entry.pane !== 'source' && projectFile) amend(h, entry, projectFile.keepPackages(entry.source));
+    const nextRoot = rootAfter(entry);
+    const pane = (wantedPane ?? entry.pane) === 'source' && input ? 'source' : root ? 'visual' : 'source';
     h.restoring = true;
     try {
-      root.innerHTML = entry.html;
-      for (const block of root.querySelectorAll('.texure-codeblock')) {
-        const textarea = block.querySelector('textarea');
-        const encoded = block.getAttribute('data-texure-code');
-        if (textarea && encoded != null) {
-          try { textarea.value = decodeURIComponent(encoded); } catch { /* ignore */ }
-        }
-        const select = block.querySelector('select');
-        if (select) select.value = block.getAttribute('data-texure-code-lang') || select.value;
-      }
       clearImageSelection();
-      handleVisualInput();
-      // The first visual edit may have normalized whitespace or unsupported source.
-      // Undoing back to the loaded document must recover its exact source.
-      if (entry.originalSource != null) {
-        latexCodeRef.current = entry.originalSource;
-        setLatexCode(entry.originalSource);
+      if (root && entry.html !== null) {
+        root.innerHTML = entry.html;
+        for (const block of root.querySelectorAll('.texure-codeblock')) {
+          const textarea = block.querySelector('textarea');
+          const encoded = block.getAttribute('data-texure-code');
+          if (textarea && encoded != null) {
+            try { textarea.value = decodeURIComponent(encoded); } catch { /* ignore */ }
+          }
+          const select = block.querySelector('select');
+          if (select) select.value = block.getAttribute('data-texure-code-lang') || select.value;
+        }
+        handleVisualInput();
+        // The page writes its own spelling of the source. The step had the exact text.
+        latexCodeRef.current = entry.source;
+        lastVisualSync.current.latex = entry.source;
+        h.seen = entry.source;
+        setLatexCode(entry.source);
+        hydrateRestoredImages(root);
+        h.now.html = root.innerHTML;
+      } else {
+        latexCodeRef.current = entry.source;
+        // Draws the page, so the caret can be placed in it.
+        flushSync(() => setLatexCode(entry.source));
       }
-      hydrateRestoredImages(root);
-      restoreVisualSelection(root, entry.selection);
-      syncVisualFormatting();
+      if (nextRoot !== null) projectFile.root.restore(nextRoot);
+      if (pane === 'visual') {
+        if (entry.selection && entry.html !== null && entry.pane !== 'source') restoreVisualSelection(root, entry.selection);
+        else placeCaretAtChange(root, pageBefore);
+        const focus = window.getSelection()?.focusNode;
+        const element = focus?.nodeType === 1 ? focus : focus?.parentElement;
+        if (element && root.contains(element) && !isOnScreen(element)) element.scrollIntoView?.({ block: 'center' });
+        h.now.selection = captureVisualSelection(root);
+      } else if (input && entry.source !== previous) {
+        const place = placeOfChange(previous, entry.source);
+        setSelectionRequest({ start: place, end: place });
+      }
+      if (root) syncVisualFormatting();
     } finally {
       h.restoring = false;
     }
-    h.base = { root, html: root.innerHTML, selection: captureVisualSelection(root), originalSource: entry.originalSource };
-    h.group = null;
-    saveEditorSelection();
+    if (pane === 'visual') saveEditorSelection();
+    showHistoryEnds();
     return true;
   };
-  runVisualHistoryRef.current = runVisualHistory;
+  const runVisualHistory = (direction) => runHistory(direction, 'visual');
+  runHistoryRef.current = runHistory;
+  useHistoryKeys(runHistory);
 
   // Sync: Visual -> LaTeX
-  const handleVisualInput = (e) => {
+  const handleVisualInput = (e, gesture) => {
     if (!visualEditorRef.current) return;
-    // The command's own input event would record the temporary selection marks.
-    if (selectionMarkedRef.current) return;
-    lastSource.current = 'visual'; 
     cleanupEmptyInlineCode();
     numberFootnotes(visualEditorRef.current);
     syncVisualFormatting();
@@ -712,14 +793,23 @@ function Editor({ initialWorkspace }) {
       visualEditorRef.current.innerHTML = maybeClean;
     }
     const bodyContent = htmlToLatex(maybeClean === currentHtml ? visualEditorRef.current : maybeClean);
-    const documentParts = splitLatexDocument(latexCodeRef.current);
-    const preamble = documentParts.preamble || "\\documentclass{article}\n\\begin{document}";
-    const end = documentParts.end || "\\end{document}";
-    const requiredPkgs = inferRequiredPackages(bodyContent);
-    const managedPreamble = ensureListingPreamble(ensureUsePackagesInPreamble(preamble, requiredPkgs), bodyContent);
-    setLatexCode(`${managedPreamble}\n\n${bodyContent}\n\n${end}`);
+    if (projectFile) {
+      const before = projectFile.root?.read();
+      projectFile.editBody(bodyContent);
+      latexCodeRef.current = projectFile.read();
+      const after = projectFile.root?.read();
+      const h = historyRef.current;
+      if (before !== after && !h.restoring) h.rootChange = joinRootChanges(h.rootChange, { path: projectFile.root.path, before, after });
+    } else {
+      const requiredPkgs = inferRequiredPackages(bodyContent);
+      latexCodeRef.current = replaceDocumentBody(latexCodeRef.current, bodyContent, preamble =>
+        ensureListingPreamble(ensureUsePackagesInPreamble(preamble, requiredPkgs), bodyContent));
+      setLatexCode(latexCodeRef.current);
+    }
+    lastVisualSync.current = { root: visualEditorRef.current, latex: latexCodeRef.current };
+    historyRef.current.seen = latexCodeRef.current;
     const native = e?.nativeEvent || e;
-    if (!native?.isComposing) recordVisualChange(visualEditorRef.current, native?.inputType);
+    if (!native?.isComposing) recordVisualChange(visualEditorRef.current, native?.inputType, gesture);
   };
 
   const insertHtmlAtSelection = (html) => {
@@ -739,6 +829,8 @@ function Editor({ initialWorkspace }) {
     const frag = tpl.content;
     const start = range.startContainer;
     const paragraph = (start.nodeType === 1 ? start : start.parentElement)?.closest('p,h1,h2,h3,h4');
+    // The paragraph that continues after an inserted block, so typing goes on there.
+    let next = null;
     if (paragraph && frag.firstElementChild?.matches('div,p,pre,ul,ol,blockquote,table')) {
       // Insert block widgets between paragraphs, including at a caret in the middle of a styled run.
       const tail = range.cloneRange();
@@ -751,12 +843,15 @@ function Editor({ initialWorkspace }) {
         after.append(rest);
         if (frag.lastElementChild?.matches('p') && frag.lastElementChild.innerHTML === '<br>') frag.lastElementChild.remove();
         paragraph.after(after);
+        next = after;
       }
     }
     const last = frag.lastChild;
     range.insertNode(frag);
     if (last) {
-      range.setStartAfter(last);
+      if (last.matches?.('p') && last.innerHTML === '<br>') next = last;
+      if (next) range.setStart(next, 0);
+      else range.setStartAfter(last);
       range.collapse(true);
       sel.removeAllRanges();
       sel.addRange(range);
@@ -812,8 +907,8 @@ function Editor({ initialWorkspace }) {
     const block = codeBlockToDelete(root, event.target, range, backward);
     if (!block) return false;
     event.preventDefault();
-    const history = visualHistoryRef.current;
-    if (history.base?.root === root) history.base.selection = captureVisualSelection(root);
+    const history = historyRef.current;
+    if (history.root === root) history.now.selection = captureVisualSelection(root);
     const caret = event.target === root && range.collapsed ? range : document.createRange();
     if (caret !== range) {
       caret.setStartBefore(block);
@@ -861,7 +956,7 @@ function Editor({ initialWorkspace }) {
     saveEditorSelection();
     if (name === 'Equation') insertMathElement(true);
     if (name === 'Code block') openCodeInsert('block');
-    if (name === 'Page break') insertNewPage();
+    if (name === 'Page break') insertBreak('page');
   };
 
   const slashOpen = Boolean(slashMenu?.options.length);
@@ -1103,102 +1198,182 @@ function Editor({ initialWorkspace }) {
     } catch { /* ignore */ }
   };
 
+  // The blocks that paragraph formatting applies to: the innermost ones with selected content, or the one with the caret.
+  // `create` turns loose text or an empty page into a paragraph. The range moves along with its text.
+  const blocksInRange = (range, create) => {
+    const root = visualEditorRef.current;
+    if (!root || !range || !root.contains(range.commonAncestorContainer)) return [];
+    if (range.collapsed && range.startContainer === root) {
+      // A fresh editable may have just a <br>, or its caret between top-level nodes.
+      const next = root.childNodes[range.startOffset];
+      let child = next || root.lastChild;
+      if (!child || child.nodeName === 'BR') {
+        if (!create) return [];
+        const paragraph = document.createElement('p');
+        if (child) child.replaceWith(paragraph);
+        else root.append(paragraph);
+        paragraph.append(document.createElement('br'));
+        child = paragraph;
+      }
+      if (child.nodeType === 1 && child.matches('[contenteditable="false"],pre,.texure-codeblock')) return [];
+      range.selectNodeContents(child);
+      range.collapse(!!next || child.nodeName === 'P' && !child.textContent);
+    }
+    if (!range.collapsed) {
+      const blocks = Array.from(root.querySelectorAll('p, div, li, h1, h2, h3, h4, blockquote')).filter((node) => {
+        if (node.closest('.texure-codeblock, .math-inline, .math-block, [contenteditable="false"]')) return false;
+        return rangeSelectsBlockContent(range, node);
+      });
+      const selected = blocks.filter((node) => !blocks.some((other) => other !== node && node.contains(other)));
+      if (selected.length) return selected;
+    }
+    const { startContainer: startNode, startOffset, endContainer: endNode, endOffset } = range;
+    const block = (startNode.nodeType === 1 ? startNode : startNode.parentElement)?.closest('p, div, li, h1, h2, h3, h4, blockquote');
+    if (!block || !root.contains(block) || block.closest('.texure-codeblock, .math-inline, .math-block, [contenteditable="false"]')) return [];
+    if (block !== root) return [block];
+    if (!create) return [];
+    let first = startNode;
+    if (first === root) first = root.childNodes[startOffset] || root.childNodes[startOffset - 1];
+    while (first?.parentNode && first.parentNode !== root) first = first.parentNode;
+    const isBlock = (node) => node.nodeType === Node.ELEMENT_NODE &&
+      /^(P|DIV|UL|OL|LI|H1|H2|H3|H4|BLOCKQUOTE|PRE)$/.test(node.tagName);
+    if (!first || isBlock(first) || startNode === root || endNode === root) return [];
+    while (first.previousSibling && !isBlock(first.previousSibling)) first = first.previousSibling;
+    // Never move an unrelated block or a selection that crosses block boundaries.
+    const run = [];
+    for (let node = first; node && !isBlock(node); node = node.nextSibling) run.push(node);
+    if (!run.some(node => node === endNode || node.contains?.(endNode))) return [];
+    const paragraph = document.createElement('p');
+    root.insertBefore(paragraph, first);
+    for (const node of run) paragraph.appendChild(node);
+    range.setStart(startNode, startOffset);
+    range.setEnd(endNode, endOffset);
+    return [paragraph];
+  };
+
+  // The same for the selection, which stays on its text when that gets a paragraph.
+  const blocksInSelection = (create) => {
+    const sel = window.getSelection?.();
+    if (!sel?.rangeCount) return [];
+    const range = sel.getRangeAt(0).cloneRange();
+    const { startContainer, startOffset } = range;
+    const blocks = blocksInRange(range, create);
+    if (range.startContainer !== startContainer || range.startOffset !== startOffset || sel.getRangeAt(0).startContainer !== startContainer) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    return blocks;
+  };
+
   const applyVisualIndentDelta = (deltaPx) => {
     try {
-      const root = visualEditorRef.current;
-      if (!root) return false;
-      const sel = window.getSelection?.();
-      if (!sel || !sel.anchorNode) return false;
-      let el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
-      if (!el || !el.closest || !isSelectionInsideVisualEditor()) return false;
-
-      // Apply indentation to the blocks with actual selected content rather
-      // than relying on the anchor, which may be at a neighboring boundary.
-      let selectedBlock = null;
-      const range = sel.rangeCount ? sel.getRangeAt(0) : null;
-      if (range?.collapsed && range.startContainer === root) {
-        // A fresh editable may have just a <br>, or its caret between top-level nodes.
-        const next = root.childNodes[range.startOffset];
-        let child = next || root.lastChild;
-        if (!child || child.nodeName === 'BR') {
-          if (deltaPx < 0) return false;
-          const paragraph = document.createElement('p');
-          if (child) child.replaceWith(paragraph);
-          else root.append(paragraph);
-          paragraph.append(document.createElement('br'));
-          child = paragraph;
-        }
-        if (child.nodeType === 1 && child.matches('[contenteditable="false"],pre,.texure-codeblock')) return false;
-        range.selectNodeContents(child);
-        range.collapse(!!next || child.nodeName === 'P' && !child.textContent);
-        sel.removeAllRanges();
-        sel.addRange(range);
-        return applyVisualIndentDelta(deltaPx);
+      if (!isSelectionInsideVisualEditor()) return false;
+      let changed = false;
+      for (const block of blocksInSelection(deltaPx > 0)) {
+        const cur = block.style.marginLeft ? parseFloat(getComputedStyle(block).marginLeft) || 0 : 0;
+        const next = Math.max(0, Math.min(720, cur + (Number(deltaPx) || 0)));
+        if (next === cur) continue;
+        if (next > 0.1) block.style.marginLeft = `${next}px`;
+        else block.style.removeProperty('margin-left');
+        changed = true;
       }
-      if (range && !range.collapsed) {
-        const blocks = Array.from(root.querySelectorAll('p, div, li, h1, h2, h3, h4, blockquote')).filter((node) => {
-          if (node.closest('.texure-codeblock, .math-inline, .math-block, [contenteditable="false"]')) return false;
-          return rangeSelectsBlockContent(range, node);
-        });
-        const selected = blocks.filter((node) => !blocks.some((other) => other !== node && node.contains(other)));
-        if (selected.length > 1) {
-          let changed = false;
-          for (const node of selected) {
-            const cur = node.style.marginLeft ? parseFloat(getComputedStyle(node).marginLeft) || 0 : 0;
-            const next = Math.max(0, Math.min(720, cur + (Number(deltaPx) || 0)));
-            if (next === cur) continue;
-            if (next > 0.1) node.style.marginLeft = `${next}px`;
-            else node.style.removeProperty('margin-left');
-            changed = true;
-          }
-          if (changed) handleVisualInput();
-          return changed;
-        }
-        selectedBlock = selected[0] || null;
-      }
-
-      let block = selectedBlock || el.closest('p, div, li, h1, h2, h3, h4, blockquote');
-      if (!block || !root.contains(block)) return false;
-      if (block.closest('.texure-codeblock') || block.closest('.math-inline') || block.closest('.math-block')) return false;
-      if (block === root) {
-        if (deltaPx < 0 || !sel.rangeCount) return false;
-        const range = sel.getRangeAt(0);
-        const startNode = range.startContainer;
-        const endNode = range.endContainer;
-        const startOffset = range.startOffset;
-        const endOffset = range.endOffset;
-        let first = startNode;
-        if (first === root) first = root.childNodes[startOffset] || root.childNodes[startOffset - 1];
-        while (first?.parentNode && first.parentNode !== root) first = first.parentNode;
-        const isBlock = (node) => node.nodeType === Node.ELEMENT_NODE &&
-          /^(P|DIV|UL|OL|LI|H1|H2|H3|H4|BLOCKQUOTE|PRE)$/.test(node.tagName);
-        if (!first || isBlock(first) || startNode === root || endNode === root) return false;
-        while (first.previousSibling && !isBlock(first.previousSibling)) first = first.previousSibling;
-        // Never move an unrelated block or a selection that crosses block boundaries.
-        const run = [];
-        for (let node = first; node && !isBlock(node); node = node.nextSibling) run.push(node);
-        if (!run.some(node => node === endNode || node.contains?.(endNode))) return false;
-        const paragraph = document.createElement('p');
-        root.insertBefore(paragraph, first);
-        for (const node of run) paragraph.appendChild(node);
-        const restored = document.createRange();
-        restored.setStart(startNode, startOffset);
-        restored.setEnd(endNode, endOffset);
-        sel.removeAllRanges();
-        sel.addRange(restored);
-        block = paragraph;
-      }
-
-      const cur = block.style.marginLeft ? parseFloat(getComputedStyle(block).marginLeft) || 0 : 0;
-      const next = Math.max(0, Math.min(720, cur + (Number(deltaPx) || 0)));
-      if (next === cur) return false;
-      if (next > 0.1) block.style.marginLeft = `${next}px`;
-      else block.style.removeProperty('margin-left');
-      handleVisualInput();
-      return true;
+      if (changed) handleVisualInput();
+      return changed;
     } catch {
       return false;
     }
+  };
+
+  // Ribbon fields take the focus, so these read the selection that the page had last.
+  const pageRange = () => {
+    if (isSelectionInsideVisualEditor()) saveEditorSelection();
+    const range = savedSelectionRef.current;
+    return range && visualEditorRef.current?.contains(range.commonAncestorContainer) ? range : null;
+  };
+  const columnSection = (range) => {
+    const node = range?.commonAncestorContainer;
+    return (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.texure-columns') ?? null;
+  };
+
+  const syncParagraph = () => {
+    const range = pageRange();
+    const root = visualEditorRef.current;
+    const formats = blocksInRange(range?.cloneRange(), false).map(readParagraphFormat);
+    // The first change on an empty page makes its first paragraph.
+    if (range && !formats.length && !root.textContent && [...root.childNodes].every(node => node.nodeName === 'BR')) {
+      formats.push(readParagraphFormat(document.createElement('p')));
+    }
+    const common = formats.length ? Object.fromEntries(Object.entries(formats[0]).map(([field, value]) =>
+      [field, formats.every(format => format[field] === value) ? value : null])) : null;
+    setParagraph(previous => JSON.stringify(previous) === JSON.stringify(common) ? previous : common);
+    setSectionColumns(Number(columnSection(range)?.style.columnCount) || null);
+  };
+
+  const changeParagraph = (patch, gesture) => {
+    const blocks = blocksInRange(pageRange(), true);
+    if (!blocks.length) return;
+    for (const block of blocks) writeParagraphFormat(block, patch);
+    handleVisualInput(null, gesture);
+    updateImageOverlay();
+  };
+
+  // Columns apply to the section with the caret, to selected text, or to the whole document, as in Word. The class option
+  // sets a whole document in two columns, because figures cannot float inside a multicols environment.
+  const changeColumns = (count) => {
+    const root = visualEditorRef.current;
+    const range = pageRange();
+    const section = columnSection(range);
+    const whole = !range || range.collapsed || pageLayout?.columns === 2;
+    const gesture = {};
+    if (!section && whole && pageLayout && count < 3) {
+      changePageLayout({ columns: count }, gesture);
+      return;
+    }
+    const topLevel = (node) => {
+      while (node && node.parentNode !== root) node = node.parentNode;
+      return node;
+    };
+    if (!root.childNodes.length) root.append(document.createElement('p'));
+    let nodes = section ? [section] : Array.from(root.childNodes);
+    if (!section && !whole) {
+      const first = nodes.indexOf(topLevel(range.startContainer) ?? root.childNodes[range.startOffset]);
+      const last = nodes.indexOf(topLevel(range.endContainer) ?? root.childNodes[Math.max(0, range.endOffset - 1)]);
+      nodes = nodes.slice(first, last + 1);
+    }
+    const floats = nodes.some(node => node.nodeType === 1 && [node, ...node.querySelectorAll('[data-texure-source]')].some(element =>
+      /\\begin\s*\{(?:figure|table)\}/.test(element.getAttribute('data-texure-source') || '')));
+    if (count > 1 && floats) {
+      alert('LaTeX leaves out floating figures and tables inside these columns. Select text without them, or use two columns for the whole document.');
+      return;
+    }
+    // Three columns are a section around all the text, which cannot sit inside the two columns of the class.
+    if (!section && whole && pageLayout) changePageLayout({ columns: 1 }, gesture);
+    const kept = range && [range.startContainer, range.startOffset, range.endContainer, range.endOffset];
+    if (section && count > 1) section.style.columnCount = String(count);
+    else {
+      const marker = document.createComment('');
+      nodes[0].before(marker);
+      const content = document.createDocumentFragment();
+      content.append(...nodes);
+      for (const columns of content.querySelectorAll('.texure-columns')) {
+        // A column break outside columns is an error in LaTeX.
+        for (const columnBreak of columns.querySelectorAll('.texure-column-break')) columnBreak.remove();
+        columns.replaceWith(...columns.childNodes);
+      }
+      if (count > 1) {
+        const columns = document.createElement('div');
+        columns.className = 'texure-columns';
+        columns.style.columnCount = String(count);
+        columns.append(content);
+        marker.replaceWith(columns);
+      } else marker.replaceWith(content);
+    }
+    if (kept && root.contains(kept[0]) && root.contains(kept[2])) {
+      // Moving the nodes moved the range to their parent.
+      try { range.setStart(kept[0], kept[1]); range.setEnd(kept[2], kept[3]); } catch { /* The page itself lost children. */ }
+      restoreEditorSelection();
+    }
+    handleVisualInput(null, gesture);
   };
 
   const insertTextAtSelection = (text) => {
@@ -1415,6 +1590,7 @@ function Editor({ initialWorkspace }) {
         setSelectionFont(prev => prev?.family === family && prev.size === size ? prev : { family, size });
       }
       setIsInlineCodeActive(active || monoSelection);
+      syncParagraph();
     } catch { /* ignore */ }
   };
 
@@ -1598,13 +1774,6 @@ function Editor({ initialWorkspace }) {
     } catch { /* ignore */ }
   };
 
-  const toSafeCssLength = (raw) => {
-    const s = String(raw ?? '').trim();
-    if (!s) return null;
-    if (/^-?(?:\d+|\d*\.\d+)(?:em|ex|pt|px|rem|%|cm|mm|in)$/i.test(s)) return s;
-    return null;
-  };
-
   const copyWithFootnotes = (event) => {
     // Native rich-text copy drops form controls, including the footnote and its source.
     const selection = window.getSelection();
@@ -1637,8 +1806,14 @@ function Editor({ initialWorkspace }) {
         const table = spreadsheetHtml(rows);
         if (!insertHtmlAtSelection(table)) appendHtmlToVisualEditorEnd(table);
       } else if (html) {
-        const sanitized = sanitizeEditorHtml(html);
-        if (!insertHtmlAtSelection(sanitized)) appendHtmlToVisualEditorEnd(sanitized);
+        const pasted = document.createElement('template');
+        pasted.innerHTML = sanitizeEditorHtml(html);
+        // Browsers and word processors spell out the spacing of every paragraph, chosen or not.
+        for (const block of pasted.content.querySelectorAll('[style]')) {
+          if (block.closest('[contenteditable="false"]')) continue;
+          writeParagraphFormat(block, { right: null, firstLine: null, before: null, after: null });
+        }
+        if (!insertHtmlAtSelection(pasted.innerHTML)) appendHtmlToVisualEditorEnd(pasted.innerHTML);
       } else if (text) {
         if (!insertTextAtSelection(text)) appendTextToVisualEditorEnd(text);
       }
@@ -1646,52 +1821,6 @@ function Editor({ initialWorkspace }) {
     } catch (err) {
       console.warn('Paste sanitize failed', err);
     }
-  };
-
-  const SELECTION_MARK = '\u2063';
-
-  const markSelectionEnds = (root) => {
-    const sel = window.getSelection?.();
-    if (!sel || !sel.rangeCount || !root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) return null;
-    if (root.textContent.includes(SELECTION_MARK)) return null;
-    const range = sel.getRangeAt(0).cloneRange();
-    const collapsed = range.collapsed;
-    const backward = !collapsed && (sel.anchorNode !== range.startContainer || sel.anchorOffset !== range.startOffset);
-    const editable = (node) => !(node.nodeType === 1 ? node : node.parentElement)?.closest('[contenteditable="false"]');
-    if (!editable(range.startContainer) || !editable(range.endContainer)) return null;
-    const end = range.cloneRange();
-    end.collapse(false);
-    if (!collapsed) end.insertNode(document.createTextNode(SELECTION_MARK));
-    range.collapse(true);
-    range.insertNode(document.createTextNode(SELECTION_MARK));
-    return { collapsed, backward };
-  };
-
-  const restoreMarkedSelection = (root, { collapsed, backward }) => {
-    const found = [];
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      let at = node.data.indexOf(SELECTION_MARK);
-      while (at >= 0) {
-        found.push(node);
-        at = node.data.indexOf(SELECTION_MARK, at + 1);
-      }
-    }
-    const points = [];
-    for (const node of new Set(found)) {
-      let at = node.data.indexOf(SELECTION_MARK);
-      while (at >= 0) {
-        node.deleteData(at, 1);
-        points.push([node, at]);
-        at = node.data.indexOf(SELECTION_MARK, at);
-      }
-    }
-    const sel = window.getSelection?.();
-    if (!sel || points.length !== (collapsed ? 1 : 2)) return;
-    const [start, end = start] = points;
-    if (backward) sel.setBaseAndExtent(end[0], end[1], start[0], start[1]);
-    else sel.setBaseAndExtent(start[0], start[1], end[0], end[1]);
   };
 
   const execCmd = (command, value = null) => {
@@ -1719,9 +1848,10 @@ function Editor({ initialWorkspace }) {
       breakVisualHistoryGroup();
       // selectionchange may still be queued when the keyboard shortcut runs.
       const root = visualEditorRef.current;
-      const base = visualHistoryRef.current.base;
-      if (base?.root === root) base.selection = captureVisualSelection(root);
+      const history = historyRef.current;
+      if (history.root === root) history.now.selection = captureVisualSelection(root);
     }
+    const alignment = { justifyLeft: 'left', justifyCenter: 'center', justifyRight: 'right', justifyFull: 'justify' }[command];
     let changed = false;
     if (command === 'insertHTML') {
       const html = String(value ?? '');
@@ -1740,42 +1870,16 @@ function Editor({ initialWorkspace }) {
         const html = `<img src="${safeUrl}" alt="" style="max-width:100%" />`;
         changed = insertHtmlAtSelection(`${html}<p><br></p>`) || appendHtmlToVisualEditorEnd(`${html}<p><br></p>`);
       }
+    } else if (alignment || ['formatBlock', 'insertUnorderedList', 'insertOrderedList'].includes(command)) {
+      // Loose text gets a paragraph to format.
+      blocksInSelection(true);
+      changed = formatBlocks(visualEditorRef.current, alignment ? 'align' : command, alignment ?? (String(value ?? '').toLowerCase() || 'p'));
+      if (changed === null) alert('LaTeX cannot print \\verb inside a heading. Use inline code for it, or leave this text a paragraph.');
     } else {
       try {
-        // Fall back to document.execCommand for common rich-text operations
-        // (bold/italic/underline, lists, alignment, undo/redo, formatBlock).
+        // Fall back to document.execCommand for bold, italic and underline.
         // Deprecated, but still widely supported and useful for this editor.
-        const alignment = { justifyLeft: 'left', justifyCenter: 'center', justifyRight: 'right', justifyFull: 'justify' }[command];
-        const range = alignment && window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0) : null;
-        const start = range?.startContainer;
-        const block = (start?.nodeType === 1 ? start : start?.parentElement)?.closest('p, li, h1, h2, h3, h4, blockquote, div');
-        if (block && block !== visualEditorRef.current && block.contains(range.endContainer) && visualEditorRef.current?.contains(block)) {
-          // Native justifyLeft can do nothing on a visually left-aligned list, although
-          // ordinary LaTeX list items are justified. Record the explicit choice.
-          block.style.textAlign = alignment;
-          changed = true;
-        } else if (['formatBlock', 'insertUnorderedList', 'insertOrderedList'].includes(command) &&
-                   formatListSelection(visualEditorRef.current, command, value)) {
-          changed = true;
-        } else if (command === 'formatBlock') {
-          const v = String(value ?? '').trim();
-          const arg = v ? (v.startsWith('<') ? v : `<${v.toLowerCase()}>`) : 'p';
-          changed = document.execCommand('formatBlock', false, arg);
-        } else if (command === 'insertUnorderedList' || command === 'insertOrderedList') {
-          // Chrome moves the caret to the start of the new list item; mark the
-          // selection ends with invisible characters and put it back on them.
-          const root = visualEditorRef.current;
-          const marks = root ? markSelectionEnds(root) : null;
-          selectionMarkedRef.current = !!marks;
-          try {
-            changed = document.execCommand(command, false, value);
-          } finally {
-            selectionMarkedRef.current = false;
-            if (marks) restoreMarkedSelection(root, marks);
-          }
-        } else {
-          changed = document.execCommand(command, false, value);
-        }
+        changed = document.execCommand(command, false, value);
       } catch {
         console.warn('Unsupported editor command', command);
       }
@@ -1835,9 +1939,27 @@ function Editor({ initialWorkspace }) {
     }
   };
 
+  // Show project files in place. The element remembers the path that its LaTeX command names.
+  const resolveProjectImages = (root) => {
+    for (const img of root.querySelectorAll('img:not([data-texure-image-id])')) {
+      const path = img.getAttribute('data-texure-image-path') ?? img.getAttribute('src');
+      const file = projectFile.findImage(path);
+      if (!file) continue;
+      let url = texureImageUrlCache.current.get(file.content);
+      if (!url) {
+        url = URL.createObjectURL(new Blob([file.content], { type: file.type }));
+        texureImageUrlCache.current.set(file.content, url);
+      }
+      img.setAttribute('data-texure-image-path', path);
+      if (img.getAttribute('src') !== url) img.setAttribute('src', url);
+      img.draggable = false;
+    }
+  };
+
   const resolveTexureImages = async () => {
     const root = visualEditorRef.current;
     if (!root) return;
+    if (projectFile) resolveProjectImages(root);
     const imgs = Array.from(root.querySelectorAll('img[data-texure-image-id]'));
     if (!imgs.length) return;
 
@@ -1863,6 +1985,14 @@ function Editor({ initialWorkspace }) {
 
   const applyImageTransformToDom = (img) => {
     if (!img || img.closest('.texure-tikz')) return;
+    // Options that the image controls cannot represent stay as written. Show their width when CSS has an equivalent.
+    const written = img.getAttribute('data-texure-img-options');
+    if (written !== null) {
+      const [, fraction, line, length] = /(?:^|,)\s*width\s*=\s*(?:(\d*\.?\d*)\s*\\((?:text|column|line)width)|(\d*\.?\d+\s*(?:cm|mm|in|pt|em|ex)))\s*(?:,|$)/.exec(written) || [];
+      img.style.maxWidth = '100%';
+      img.style.width = line ? `${Number(fraction || 1) * 100}%` : (length || '').replace(/\s/g, '');
+      return;
+    }
     const widthFracRaw = img.getAttribute('data-texure-img-width');
     const angleRaw = img.getAttribute('data-texure-img-angle');
     const xRaw = img.getAttribute('data-texure-img-x');
@@ -1960,7 +2090,10 @@ function Editor({ initialWorkspace }) {
       ? block.clientWidth - parseFloat(blockStyle.paddingLeft || '0') - parseFloat(blockStyle.paddingRight || '0')
       : 0;
 
-    const startWidthAttr = img.getAttribute('data-texure-img-width');
+    // Dragging a handle replaces the written options. Start from the size on screen, so rotating does not also resize.
+    const written = img.getAttribute('data-texure-img-options');
+    const startWidthAttr = written === null ? img.getAttribute('data-texure-img-width') :
+      String(Math.round(Math.min(1, img.offsetWidth / (contentW || img.offsetWidth || 1)) * 1000) / 1000);
     const startWidthFrac = Number(startWidthAttr || '1') || 1;
     const startAngle = Number(img.getAttribute('data-texure-img-angle') || '0') || 0;
     const startX = Number(img.getAttribute('data-texure-img-x') || '0') || 0;
@@ -1996,6 +2129,10 @@ function Editor({ initialWorkspace }) {
 
       const dx = ev.clientX - st.startClientX;
       const dy = ev.clientY - st.startClientY;
+      if (st.mode !== 'move' && img2.hasAttribute('data-texure-img-options') && (dx || dy)) {
+        img2.removeAttribute('data-texure-img-options');
+        img2.setAttribute('data-texure-img-width', st.startWidthAttr);
+      }
 
       if (st.mode === 'move') {
         const nx = Math.round(st.startX + dx);
@@ -2096,13 +2233,23 @@ function Editor({ initialWorkspace }) {
   const insertTexureImagesFromFiles = async (files) => {
     const imageFiles = Array.from(files || []).filter((f) => f && String(f.type || '').startsWith('image/'));
     if (!imageFiles.length) return;
+    const root = visualEditorRef.current;
 
     for (const file of imageFiles) {
-      const { id } = await putImageFile(file);
-      const url = URL.createObjectURL(file);
-      texureImageUrlCache.current.set(id, url);
+      let image;
+      if (projectFile) {
+        const path = await projectFile.addImage(file);
+        // Saving takes a moment. Another file may be open by now, and its editor is a different element.
+        if (!path || !root || visualEditorRef.current !== root) return;
+        image = `src="${path}"`;
+      } else {
+        const { id } = await putImageFile(file);
+        const url = URL.createObjectURL(file);
+        texureImageUrlCache.current.set(id, url);
+        image = `src="${url}" data-texure-image-id="${id}"`;
+      }
       const alt = String(file.name || '').replace(/"/g, '&quot;');
-      const html = `<img src="${url}" data-texure-image-id="${id}" data-texure-img-width="1" data-texure-img-angle="0" data-texure-img-x="0" data-texure-img-y="0" alt="${alt}" style="max-width:100%" />`;
+      const html = `<img ${image} data-texure-img-width="1" data-texure-img-angle="0" data-texure-img-x="0" data-texure-img-y="0" alt="${alt}" style="max-width:100%" />`;
       ensureVisualEditorSelection();
       if (!insertHtmlAtSelection(`${html}<p><br></p>`)) appendHtmlToVisualEditorEnd(`${html}<p><br></p>`);
     }
@@ -2119,8 +2266,9 @@ function Editor({ initialWorkspace }) {
     try {
       const files = e.dataTransfer?.files;
       if (!files || files.length === 0) return;
-      const hasImages = Array.from(files).some((f) => String(f.type || '').startsWith('image/'));
-      if (!hasImages) return;
+      const isImage = (f) => String(f.type || '').startsWith('image/');
+      // A project imports other files that come along, and the images with them.
+      if (projectFile ? !Array.from(files).every(isImage) : !Array.from(files).some(isImage)) return;
       e.preventDefault();
       await insertTexureImagesFromFiles(files);
     } catch (err) {
@@ -2525,44 +2673,22 @@ function Editor({ initialWorkspace }) {
     toggleInlineCodeMark();
   };
 
-  const openSpacingInsert = (mode) => {
+  const insertBreak = (kind) => {
+    const range = pageRange();
+    const section = columnSection(range);
+    // As in Word, typing after a break starts a line of its own there.
+    const line = (range?.startContainer.nodeType === 1 ? range.startContainer : range?.startContainer.parentElement)?.closest('li') ? '' : '<p><br></p>';
     saveEditorSelection();
-    setSpacingInsertMode(mode);
-    setSpacingInsertLen('1em');
-    setSpacingInsertOpen(true);
-  };
-
-  const confirmSpacingInsert = () => {
     restoreEditorSelection();
-    const rawLen = String(spacingInsertLen || '').trim();
-    if (!rawLen) return;
-    const cmd = spacingInsertMode === 'vspace' ? `\\vspace{${rawLen}}` : `\\hspace{${rawLen}}`;
-    const safeCmd = escapeHtml(cmd);
-    const cssLen = toSafeCssLength(rawLen);
-    const styleAttr = cssLen ? ` style="${spacingInsertMode === 'vspace' ? 'height' : 'width'}: ${escapeHtml(cssLen)}"` : '';
-
-    if (spacingInsertMode === 'vspace') {
-      execCmd(
-        'insertHTML',
-        `<div class="my-2 bg-slate-200/40 border border-dashed border-slate-400 rounded-sm w-full" contenteditable="false" data-texure-latex="${safeCmd}" title="${safeCmd}"${styleAttr}></div>`
-      );
-    } else {
-      execCmd(
-        'insertHTML',
-        `<span class="inline-block align-baseline bg-slate-200/70 border border-dashed border-slate-400 rounded-sm" contenteditable="false" data-texure-latex="${safeCmd}" title="${safeCmd}"${styleAttr}>&nbsp;</span>`
-      );
+    if (kind === 'column' && section) {
+      execCmd('insertHTML', '<div class="texure-column-break" contenteditable="false" aria-label="Column break"></div>' + line);
+      return;
     }
-    setSpacingInsertOpen(false);
-  };
-
-  const insertNewPage = () => {
-    saveEditorSelection();
-    restoreEditorSelection();
-    const cmd = '\\newpage';
-    const safeCmd = escapeHtml(cmd);
+    // In a two-column document, \newpage only ends the column.
+    const cmd = kind === 'clear' || (kind === 'page' && pageLayout?.columns === 2 && !section) ? '\\clearpage' : '\\newpage';
     execCmd(
       'insertHTML',
-      `<div class="my-6 border-t border-dashed border-slate-400 text-[10px] text-slate-500 text-center" contenteditable="false" data-texure-latex="${safeCmd}" title="${safeCmd}">${safeCmd}</div>`
+      `<div class="my-6 border-t border-dashed border-slate-400 text-[10px] text-slate-500 text-center" contenteditable="false" data-texure-latex="${cmd}" title="${cmd}">${cmd}</div>` + line
     );
   };
 
@@ -2607,7 +2733,10 @@ function Editor({ initialWorkspace }) {
       setLogText(log);
     };
     try {
-      const { pdf, log } = await compileLatexInBrowser(source, {
+      // Inserted images are stored in the browser. The compiler gets them as files beside the document.
+      const input = source.includes('texure-image:')
+        ? await (await import('./features/sharing/sharedProject')).documentProject('document', source) : source;
+      const { pdf, log } = await compileLatexInBrowser(input, {
         shouldRun,
         onProgress: (p) => {
           if (!isCurrentSource()) return;
@@ -3025,6 +3154,40 @@ function Editor({ initialWorkspace }) {
     }
   };
 
+  const viewToggle = (
+    <div role="group" aria-label="Editor view" className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+      {[
+        { key: 'latex', label: 'Source' },
+        { key: 'both', label: 'Split' },
+        { key: 'visual', label: 'Visual' },
+        ...(ENABLE_PDF_VIEW ? [{ key: 'pdf', label: 'PDF' }] : []),
+      ].map(({ key, label }) => (
+        <button
+          key={key}
+          type="button"
+          aria-pressed={activeTab === key}
+          onClick={() => setActiveTab(key)}
+          className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all ${
+            activeTab === key ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600 hover:text-slate-800'
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+  const findButton = (
+    <button ref={sourceToolsTrigger} type="button" aria-label="Find and outline" title="Find and outline"
+      disabled={documentBusy} aria-expanded={sourceToolsOpen && (activeTab === 'latex' || activeTab === 'both')}
+      onClick={() => {
+        if (sourceToolsOpen && (activeTab === 'latex' || activeTab === 'both')) closeSourceTools();
+        else { showSource(); setSourceToolsOpen(true); }
+      }}
+      className={headerIcon}>
+      <Search size={19} aria-hidden="true" />
+    </button>
+  );
+
   return (
     <React.Fragment>
     {diagram && <TikzDialog raw={diagram.raw} onChange={changeDiagram} onClose={() => {
@@ -3048,7 +3211,7 @@ function Editor({ initialWorkspace }) {
       onRestore={(version) => runDocumentAction(async () => {
         if (await documents.restore(version, applyDocument)) setHistoryOpen(false);
       })} />}
-    <div className="flex flex-col h-screen bg-slate-50 font-sans text-slate-800" onKeyDown={event => {
+    <div className={'flex flex-col bg-slate-50 font-sans text-slate-800 ' + (projectFile ? 'min-h-0 flex-1' : 'h-screen')} onKeyDown={event => {
       if (!documentBusy && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
         showSource();
@@ -3056,122 +3219,65 @@ function Editor({ initialWorkspace }) {
         document.getElementById('source-find-query')?.focus();
       }
     }}>
-      {/* Header */}
-      <header className="z-20 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 shadow-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:px-6">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="bg-blue-600 p-1.5 rounded-lg text-white flex-shrink-0">
-            <NotebookPen size={22} />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <DocumentTitle disabled={documentBusy} name={docName} renaming={renaming} setRenaming={setRenaming} onRename={(name) => {
-                setDocName(name);
-                setActiveFileHandle(null);
-                setActiveFilePath('');
-              }} />
-              {saving && <span className="text-[11px] text-slate-500">Saving…</span>}
-            </div>
-            <p role={documents.problem ? 'alert' : 'status'} className={`mt-0.5 max-w-72 text-[11px] ${documents.problem ? 'text-red-700' : 'text-slate-500'}`}>
-              {documents.problem || (!documents.workspace?.enabled ? 'Autosave off' : documents.dirty ? 'Unsaved changes' : documents.workspace?.draft && !documents.pending ? 'Autosaved on this browser' : 'Autosave on this browser')}
-            </p>
-            {exporting && (
-              <div role="status" className="text-xs text-slate-500">
-                {compilerMode === 'wasm' && compileStatus === 'checking' ? compileSummary : 'Exporting PDF…'}
-              </div>
-            )}
-            <div className="mt-0.5 flex items-center gap-1">
-              <DropdownMenu
-                label="File"
-                ariaLabel="File menu"
-                buttonRef={fileMenuTrigger}
-                items={[
-                  {
-                    key: 'open',
-                    label: 'Open…',
-                    subtle: 'Open a .tex/.txt file',
-                    icon: FileUp,
-                    disabled: documentBusy,
-                    onSelect: openFile,
-                  },
-                  {
-                    key: 'project',
-                    label: 'Project mode',
-                    subtle: 'Open the project workspace in a new tab',
-                    onSelect: () => window.open('?mode=project', '_blank', 'noopener'),
-                  },
-                  {
-                    key: 'bibliography',
-                    label: 'Project bibliography',
-                    subtle: 'Manage citations in the project workspace',
-                    onSelect: () => window.open('?mode=project&bibliography=1', '_blank', 'noopener'),
-                  },
-                  {
-                    key: 'save',
-                    label: saving ? 'Saving…' : 'Save',
-                    subtle: activeFileHandle ? (activeFilePath ? `Save ${activeFilePath}` : 'Save current file') : 'Download as .tex',
-                    icon: Save,
-                    disabled: saving,
-                    onSelect: saveCurrentFile,
-                  },
-                  {
-                    key: 'export-pdf',
-                    label: exporting ? 'Exporting…' : 'Export PDF',
-                    subtle: 'Compile LaTeX and download PDF',
-                    icon: Download,
-                    disabled: exporting,
-                    onSelect: exportAsPDF,
-                  },
-                  {
-                    key: 'export-html',
-                    label: 'Export accessible HTML',
-                    icon: Download,
-                    disabled: documentBusy,
-                    onSelect: () => runDocumentAction(async () => {
-                      try {
-                        const source = await accessibleHtml(latexCodeRef.current, docName);
-                        downloadDocument({ name: docName, source }, 'html', 'text/html');
-                      } catch (error) {
-                        alert('HTML export failed. ' + error.message);
-                      }
-                    }),
-                  },
-                  {
-                    key: 'settings',
-                    label: 'Settings…',
-                    icon: Settings,
-                    onSelect: () => {
-                      fileMenuTrigger.current?.focus();
-                      setSettingsOpen(true);
-                    },
-                  },
-                ]}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="col-span-2 row-start-2 flex flex-col items-center gap-2 justify-self-center sm:col-span-1 sm:col-start-2 sm:row-start-1">
-          <div role="group" aria-label="Editor view" className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-            {[
-              { key: 'latex', label: 'Source' },
-              { key: 'both', label: 'Split' },
-              { key: 'visual', label: 'Visual' },
-              ...(ENABLE_PDF_VIEW ? [{ key: 'pdf', label: 'PDF' }] : []),
-            ].map(({ key, label }) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={activeTab === key}
-                onClick={() => setActiveTab(key)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all ${
-                  activeTab === key ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600 hover:text-slate-800'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
+      {/* The project workspace has one header for all its files. */}
+      {projectFile?.header?.view && createPortal(viewToggle, projectFile.header.view)}
+      {projectFile?.header?.actions && createPortal(findButton, projectFile.header.actions)}
+      {documents && <WorkspaceHeader
+        title={<>
+          <DocumentTitle disabled={documentBusy} name={docName} renaming={renaming} setRenaming={setRenaming} onRename={(name) => {
+            setDocName(name);
+            setActiveFileHandle(null);
+            setActiveFilePath('');
+          }} />
+          {saving && <span className="text-[11px] text-slate-500">Saving…</span>}
+        </>}
+        problem={documents.problem}
+        status={!documents.workspace?.enabled ? 'Autosave off' : documents.dirty ? 'Unsaved changes'
+          : documents.workspace?.draft && !documents.pending ? 'Autosaved on this browser' : 'Autosave on this browser'}
+        progress={exporting && (compilerMode === 'wasm' && compileStatus === 'checking' ? compileSummary : 'Exporting PDF…')}
+        fileMenuRef={fileMenuTrigger}
+        fileItems={[
+          { key: 'open', label: 'Open…', hint: 'Open a .tex/.txt file', icon: <FileUp size={14} />, disabled: documentBusy, onSelect: openFile },
+          {
+            key: 'save', label: saving ? 'Saving…' : 'Save', icon: <Save size={14} />, disabled: saving, onSelect: saveCurrentFile,
+            hint: activeFileHandle ? (activeFilePath ? `Save ${activeFilePath}` : 'Save current file') : 'Download as .tex',
+          },
+          { key: 'to-export', separator: true },
+          {
+            key: 'export-pdf', label: exporting ? 'Exporting…' : 'Export PDF', hint: 'Compile LaTeX and download PDF',
+            icon: <Download size={14} />, disabled: exporting, onSelect: exportAsPDF,
+          },
+          {
+            key: 'export-html', label: 'Export accessible HTML', icon: <FileCode2 size={14} />, disabled: documentBusy,
+            onSelect: () => runDocumentAction(async () => {
+              try {
+                const source = await accessibleHtml(latexCodeRef.current, docName);
+                downloadDocument({ name: docName, source }, 'html', 'text/html');
+              } catch (error) {
+                alert('HTML export failed. ' + error.message);
+              }
+            }),
+          },
+          { key: 'to-project', separator: true },
+          {
+            key: 'project', label: 'Project mode', hint: 'Open the workspace with a file sidebar in a new tab',
+            icon: <FolderOpen size={14} />, onSelect: () => window.open('?mode=project', '_blank', 'noopener'),
+          },
+          {
+            key: 'bibliography', label: 'Project bibliography', hint: 'Manage citations in the project workspace',
+            icon: <BookMarked size={14} />, onSelect: () => window.open('?mode=project&bibliography=1', '_blank', 'noopener'),
+          },
+          { key: 'to-settings', separator: true },
+          {
+            key: 'settings', label: 'Settings…', icon: <Settings size={14} />,
+            onSelect: () => {
+              fileMenuTrigger.current?.focus();
+              setSettingsOpen(true);
+            },
+          },
+        ]}
+        view={<>
+          {viewToggle}
           {activeTab === 'both' && ENABLE_PDF_VIEW && (
             <div className="hidden sm:flex items-center gap-1 bg-slate-100 p-1 rounded-lg" aria-label="Preview mode">
               {[
@@ -3190,56 +3296,44 @@ function Editor({ initialWorkspace }) {
               ))}
             </div>
           )}
-        </div>
-
-        <div className="col-start-2 row-start-1 flex items-center gap-2 justify-self-end sm:col-start-3">
-        <button ref={sourceToolsTrigger} type="button" aria-label="Find and outline" title="Find and outline"
-          disabled={documentBusy} aria-expanded={sourceToolsOpen && (activeTab === 'latex' || activeTab === 'both')}
-          onClick={() => {
-            if (sourceToolsOpen && (activeTab === 'latex' || activeTab === 'both')) closeSourceTools();
-            else { showSource(); setSourceToolsOpen(true); }
-          }}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 aria-expanded:bg-blue-50">
-          <Search size={19} aria-hidden="true" />
-        </button>
-        {SHOW_STATUS_BUTTON && (
-          <button
-            onClick={showCompileLog}
-            className="hidden md:flex items-center gap-2 px-2.5 py-1 bg-slate-50 text-slate-700 rounded-md hover:bg-slate-100 transition-colors text-xs font-medium border border-slate-200"
-            title={
-              compileStatus === 'error'
-                ? compileSummary || 'Compiler error'
-                : compileStatus === 'checking'
-                  ? 'Checking…'
-                  : compileSummary || 'Show LaTeX compiler log'
-            }
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                compileStatus === 'checking'
-                  ? 'bg-amber-400 animate-pulse'
-                  : compileStatus === 'error'
-                    ? 'bg-red-500'
-                    : compileStatus === 'success'
-                      ? 'bg-emerald-500'
-                      : 'bg-slate-300'
-              }`}
-            />
-            Status
+        </>}
+        actions={<>
+          {findButton}
+          {SHOW_STATUS_BUTTON && (
+            <button
+              onClick={showCompileLog}
+              className="hidden md:flex items-center gap-2 px-2.5 py-1 bg-slate-50 text-slate-700 rounded-md hover:bg-slate-100 transition-colors text-xs font-medium border border-slate-200"
+              title={
+                compileStatus === 'error'
+                  ? compileSummary || 'Compiler error'
+                  : compileStatus === 'checking'
+                    ? 'Checking…'
+                    : compileSummary || 'Show LaTeX compiler log'
+              }
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  compileStatus === 'checking'
+                    ? 'bg-amber-400 animate-pulse'
+                    : compileStatus === 'error'
+                      ? 'bg-red-500'
+                      : compileStatus === 'success'
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-300'
+                }`}
+              />
+              Status
+            </button>
+          )}
+          {ENABLE_SHARING && <ShareButton label="Share document" disabled={documentBusy} getProject={async () => {
+            const { documentProject } = await import('./features/sharing/sharedProject');
+            return documentProject(docName, latexCode);
+          }} />}
+          <button type="button" aria-label="Version history" title="Version history" disabled={!documents.workspace || documentBusy}
+            onClick={() => setHistoryOpen(true)} className={headerIcon}>
+            <History size={19} aria-hidden="true" />
           </button>
-        )}
-        <ShareButton document disabled={documentBusy} getProject={async () => {
-          const { documentProject } = await import('./features/sharing/sharedProject');
-          return documentProject(docName, latexCode);
-        }} />
-        <button type="button" aria-label="Version history" title="Version history"
-          disabled={!documents.workspace || documentBusy}
-          onClick={() => setHistoryOpen(true)}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50">
-          <History size={19} aria-hidden="true" />
-        </button>
-        </div>
-      </header>
+        </>} />}
 
       {/* Main Content */}
       <div ref={splitContainerRef} inert={documentBusy ? '' : undefined} className="flex flex-1 overflow-hidden relative">
@@ -3255,6 +3349,7 @@ function Editor({ initialWorkspace }) {
               <span className="flex items-center gap-2"><Code size={12}/> Source</span>
             </div>
             <LatexSourceEditor
+              inputRef={sourceRef}
               value={latexCode}
               diagnostics={diagnosticItems}
               toolsOpen={sourceToolsOpen}
@@ -3262,13 +3357,11 @@ function Editor({ initialWorkspace }) {
               navigate={navigateToSource}
               selectionRequest={selectionRequest}
               onNavigated={() => setSelectionRequest(null)}
-              onChange={(source, inputType) => {
-                lastSource.current = 'latex'; // Mark source
-                const fence = sourceFenceRef.current;
-                if (inputType === 'historyUndo') fence.redoable += 1;
-                else if (inputType === 'historyRedo') fence.redoable = Math.max(0, fence.redoable - 1);
-                else fence.redoable = 0;
-                fence.userValue = source;
+              onHistory={direction => runHistory(direction, 'source')}
+              onChange={(source, inputType, caret) => {
+                recordTyping(historyRef.current, source, inputType, caret);
+                latexCodeRef.current = source;
+                showHistoryEnds();
                 setLatexCode(source);
               }}
             />
@@ -3319,7 +3412,16 @@ function Editor({ initialWorkspace }) {
               onZoomChange={setVisualZoom}
               onInsertMathSymbol={insertMathSymbol}
               onFocusMathInput={focusActiveMathInput}
-	              actions={{
+              showRuler={showRuler}
+              onShowRulerChange={shown => {
+                setShowRuler(shown);
+                try { localStorage.setItem('texure.ruler', String(shown)); } catch { /* Applies to this visit only. */ }
+              }}
+              layoutPanel={<LayoutTab onHistory={runVisualHistory} page={pageLayout} paragraph={paragraph} columns={sectionColumns ?? pageLayout?.columns ?? 1}
+                onPage={changePageLayout} onParagraph={changeParagraph} onColumns={changeColumns} onBreak={insertBreak}
+                onPageSetup={() => setLayoutDialog('page')} onParagraphSettings={() => setLayoutDialog('paragraph')} />}
+	              historyEnds={historyEnds}
+              actions={{
 	                execCmd,
 	                insertLink,
 	                insertImage,
@@ -3328,19 +3430,24 @@ function Editor({ initialWorkspace }) {
 	                insertMathElement,
 	                insertInlineCode: () => openCodeInsert('inline'),
 	                insertCodeBlock: () => openCodeInsert('block'),
-	                insertHSpace: () => openSpacingInsert('hspace'),
-                insertVSpace: () => openSpacingInsert('vspace'),
-                insertNewPage,
+                insertNewPage: () => insertBreak('page'),
                 insertFootnote: openFootnote,
               }}
             />
 
-            <PageLayoutControls model={pageLayout} onChange={changePageLayout} />
+            {layoutDialog === 'page' && pageLayout &&
+              <PageSetupDialog page={pageLayout} onPage={changePageLayout} onClose={() => setLayoutDialog(null)} />}
+            {layoutDialog === 'paragraph' && paragraph &&
+              <ParagraphDialog paragraph={paragraph} onParagraph={changeParagraph} onClose={() => setLayoutDialog(null)} />}
 
             {/* Document Surface */}
             <div ref={visualScrollRef} className="flex-1 overflow-y-auto bg-slate-100 p-8">
               <div className="texure-page-stack" style={pageStyle(pageLayout, visualZoom)}>
-                <PageRuler model={pageLayout} onChange={changePageLayout} />
+                {showRuler && <>
+                  <PageRuler page={pageLayout} paragraph={paragraph} onPage={changePageLayout} onParagraph={changeParagraph}
+                    onHistory={runVisualHistory} onPageSetup={() => setLayoutDialog('page')} />
+                  <VerticalRuler page={pageLayout} onPage={changePageLayout} onHistory={runVisualHistory} onPageSetup={() => setLayoutDialog('page')} />
+                </>}
                 <div
                   className="
                     latex-page outline-none
@@ -3513,6 +3620,7 @@ function Editor({ initialWorkspace }) {
             onClick={() => {
               const img = selectedImageElRef.current;
               if (!img) return;
+              img.removeAttribute('data-texure-img-options');
               img.setAttribute('data-texure-img-width', '1');
               img.setAttribute('data-texure-img-angle', '0');
               img.setAttribute('data-texure-img-x', '0');
@@ -3597,48 +3705,6 @@ function Editor({ initialWorkspace }) {
 
             <div className="text-[11px] text-slate-500">
               Tip: you can also drag & drop images directly onto the page.
-            </div>
-          </div>
-        </div>
-      </div>
-    )}
-    {spacingInsertOpen && (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-        <div className="w-[92vw] max-w-md bg-white rounded-lg shadow-xl border border-slate-200 flex flex-col">
-          <div className="flex items-center justify-between px-4 py-2 border-b border-slate-200">
-            <div className="text-sm font-semibold text-slate-700 flex items-center gap-2">
-              <Minus size={16} /> {spacingInsertMode === 'vspace' ? 'Insert Vertical Space' : 'Insert Horizontal Space'}
-            </div>
-            <button
-              className="p-1 rounded hover:bg-slate-100"
-              onClick={() => setSpacingInsertOpen(false)}
-              title="Close"
-            >
-              <X size={16} />
-            </button>
-          </div>
-          <div className="p-4 flex flex-col gap-3">
-            <label className="text-xs font-medium text-slate-600">Length</label>
-            <input
-              value={spacingInsertLen}
-              onChange={(e) => setSpacingInsertLen(e.target.value)}
-              placeholder="e.g. 1em, 12pt, 0.5cm"
-              className="px-3 py-2 text-sm rounded border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200 font-mono"
-            />
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                className="px-3 py-2 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-sm"
-                onClick={() => setSpacingInsertOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                className="px-3 py-2 rounded bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                disabled={!String(spacingInsertLen || '').trim()}
-                onClick={confirmSpacingInsert}
-              >
-                Insert
-              </button>
             </div>
           </div>
         </div>

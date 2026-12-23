@@ -1,46 +1,114 @@
-.texure-layout-controls {
-  padding: .2rem .75rem;
-  border-bottom: 1px solid #cbd5e1;
-  font: 12px/1.5 system-ui, sans-serif;
+.texure-page-stack { position: relative; width: min(100%, var(--page-width, 8.5in)); margin-inline: auto; }
+
+/* 18px strips. The horizontal one stays in view while a long page scrolls, because it shows the paragraph at the caret. */
+.texure-ruler {
+  --ink: #475569;
   color: #334155;
-  background: #f8fafc;
+  font: 10px/18px system-ui, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.texure-layout-controls > summary { width: max-content; cursor: pointer; font-weight: 600; }
-.texure-layout-fields { display: flex; flex-wrap: wrap; gap: .4rem .8rem; padding: .3rem 0; }
-.texure-layout-fields label { display: grid; gap: .1rem; }
-.texure-layout-fields input, .texure-layout-fields select {
-  width: 6.5em; border: 1px solid #94a3b8; border-radius: 3px; padding: .12em .3em; background: white;
-}
-.texure-page-stack { width: min(100%, var(--page-width, 8.5in)); margin-inline: auto; }
+.texure-ruler > svg { position: absolute; inset: 0; width: 100%; height: 100%; background: #cbd5e1; box-shadow: 0 0 0 1px #94a3b8; }
+.texure-ruler path { vector-effect: non-scaling-stroke; }
+.texure-ruler > svg path { fill: none; stroke: #64748b; stroke-width: 1px; }
 .texure-page-ruler {
-  position: relative;
-  margin-bottom: .3rem;
-  height: 30px;
+  position: sticky;
+  top: -23px; /* Sticky offsets count from inside the 2rem padding of the scrolling pane, so this rests 9px below its edge. */
+  z-index: 10;
+  height: 18px;
+  margin: 0 calc((100% - var(--ruler-width)) / 2) 14px;
+  container-type: inline-size;
+}
+/* Page text scrolls under the strip, not between its markers. */
+.texure-page-ruler::before { content: ""; position: absolute; z-index: -1; inset: -9px -2px -10px; background: #f1f5f9; }
+.overflow-y-auto:has(> .texure-page-stack > .texure-page-ruler) { scroll-padding-top: 3rem; }
+.texure-vertical-place {
+  position: absolute;
+  z-index: 9;
+  left: calc(50% - var(--ruler-width) / 2);
   width: var(--ruler-width);
-  left: 50%;
-  transform: translateX(-50%);
-  border-bottom: 1px solid #64748b;
-  background:
-    repeating-linear-gradient(to right, #64748b 0 1px, transparent 1px calc(var(--inch) / 4)) left bottom / 100% 4px no-repeat,
-    linear-gradient(to right, #cbd5e1 var(--page-left), white var(--page-left) calc(100% - var(--page-right)), #cbd5e1 0);
+  height: calc(var(--page-height) * var(--page-zoom));
+  container-type: inline-size;
+  pointer-events: none;
 }
-.texure-page-ruler > span { position: absolute; padding-left: 2px; color: #475569; font: 10px/1.4 system-ui, sans-serif; }
-.texure-page-ruler input {
-  appearance: none; position: absolute; bottom: 0; height: 24px; margin: 0;
-  background: transparent; pointer-events: none; outline: none; touch-action: none;
+.texure-vertical-ruler { position: absolute; right: calc(100% + 7px); width: 18px; height: 100%; pointer-events: auto; }
+.texure-ruler-number { position: absolute; pointer-events: none; }
+.texure-page-ruler > .texure-ruler-number { transform: translateX(-50%); }
+.texure-vertical-ruler > .texure-ruler-number { width: 100%; text-align: center; transform: translateY(-50%); }
+@container (max-width: 380px) { .texure-page-ruler .eighth { display: none; } }
+
+/* Markers that share a place are stacked: first line above, margin in the strip, hanging and left indent below. */
+.texure-ruler-handle { position: absolute; z-index: 1; touch-action: none; }
+.texure-ruler-handle > svg { position: absolute; left: 50%; width: 12px; transform: translateX(-50%); overflow: visible; pointer-events: none; }
+.texure-ruler-handle > svg path { fill: var(--ink); stroke: white; stroke-width: 1px; paint-order: stroke; }
+.texure-ruler-handle > svg[data-auto] path { fill: white; stroke: var(--ink); }
+.texure-ruler-handle:hover > svg, .texure-ruler-handle[data-active] > svg { --ink: #1d4ed8; }
+.texure-ruler-handle > input {
+  appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  background: transparent; opacity: 0; pointer-events: none;
 }
-.texure-page-ruler input::-webkit-slider-thumb {
-  appearance: none; width: 24px; height: 24px; border: 2px solid white; border-radius: 4px;
-  background: #334155; pointer-events: auto; cursor: ew-resize; touch-action: none;
+.texure-ruler-handle:focus-within { outline: 2px solid #2563eb; border-radius: 3px; }
+.texure-page-ruler > .texure-ruler-handle { width: 14px; margin-left: -7px; cursor: ew-resize; }
+.texure-page-ruler > [data-kind="margin"] { top: 3px; height: 11px; }
+.texure-page-ruler > [data-kind="first"] { top: -9px; height: 12px; }
+.texure-page-ruler > [data-kind="first"] > svg { top: 3px; }
+.texure-page-ruler > [data-kind="hanging"] { top: 14px; height: 7px; }
+.texure-page-ruler > [data-kind="hanging"] > svg { top: -2px; }
+.texure-page-ruler > [data-kind="indent"] { top: 21px; height: 9px; }
+.texure-page-ruler > [data-kind="right-indent"] { top: 14px; height: 12px; }
+.texure-page-ruler > [data-kind="right-indent"] > svg { top: -2px; }
+.texure-vertical-ruler > .texure-ruler-handle { left: 0; width: 18px; height: 12px; margin-top: -6px; cursor: ns-resize; }
+.texure-ruler-handle[data-kind="margin"]::after { content: ""; position: absolute; background: #1d4ed8; opacity: 0; }
+.texure-page-ruler > [data-kind="margin"]::after { left: 6px; width: 2px; top: -3px; height: 18px; }
+.texure-vertical-ruler > .texure-ruler-handle::after { top: 5px; height: 2px; inset-inline: 0; }
+.texure-ruler-handle:hover::after, .texure-ruler-handle[data-active]::after { opacity: 1; }
+
+.texure-ruler-guide { position: absolute; pointer-events: none; }
+.texure-page-ruler > .texure-ruler-guide {
+  top: 100%; height: calc(var(--page-height) * var(--page-zoom) + 14px); border-left: 1px dashed #2563eb;
 }
-.texure-page-ruler input::-moz-range-thumb {
-  box-sizing: border-box; width: 24px; height: 24px; border: 2px solid white; border-radius: 4px;
-  background: #334155; pointer-events: auto; cursor: ew-resize; touch-action: none;
+.texure-vertical-ruler > .texure-ruler-guide { left: 100%; width: calc(100cqw + 7px); border-top: 1px dashed #2563eb; }
+.texure-ruler-guide > output {
+  position: absolute; padding: 0 6px; border-radius: 4px; background: #0f172a; color: white;
+  font: 11px/20px system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.texure-page-ruler input:focus-visible::-webkit-slider-thumb { outline: 2px solid #2563eb; }
-.texure-page-ruler input:focus-visible::-moz-range-thumb { outline: 2px solid #2563eb; }
-.texure-layout-controls[open] + div .texure-page-ruler + .latex-page::before,
-.texure-page-ruler:focus-within + .latex-page::before {
+.texure-page-ruler > .texure-ruler-guide > output { top: 18px; left: 6px; }
+.texure-vertical-ruler > .texure-ruler-guide > output { left: 12px; top: 6px; }
+
+/* The strip is still 18px for touch, but its targets reach over the page and the space above. */
+@media (pointer: coarse) {
+  .texure-page-ruler > .texure-ruler-handle { width: 28px; margin-left: -14px; }
+  /* Wider than the indent targets, so it can be reached at both sides of them. */
+  .texure-page-ruler > [data-kind="margin"] { top: -4px; height: 26px; width: 56px; margin-left: -28px; }
+  .texure-page-ruler > [data-kind="margin"]::after { left: 27px; top: 4px; }
+  .texure-page-ruler > [data-kind="first"] { top: -21px; height: 24px; }
+  .texure-page-ruler > [data-kind="first"] > svg { top: 15px; }
+  .texure-page-ruler > [data-kind="hanging"] { top: 14px; height: 9px; }
+  .texure-page-ruler > [data-kind="indent"] { top: 23px; height: 22px; }
+  .texure-page-ruler > [data-kind="indent"] > svg { top: -2px; }
+  .texure-page-ruler > [data-kind="right-indent"] { height: 26px; }
+  .texure-vertical-ruler > .texure-ruler-handle { left: -7px; width: 32px; height: 24px; margin-top: -12px; }
+  .texure-vertical-ruler > .texure-ruler-handle::after { top: 11px; }
+}
+
+/* The Layout tab: large buttons in one row, or two compact rows where the pane is narrow, as in the split view. */
+.texure-layout-tab { container-type: inline-size; }
+.texure-layout-setup { display: grid; grid-template-rows: 1fr 1fr; grid-auto-flow: column; align-content: center; }
+.texure-layout-menu { display: flex; width: 100%; align-items: center; gap: 5px; padding: 5px 4px; border-radius: 4px; white-space: nowrap; }
+.texure-layout-paragraph { display: flex; flex-wrap: wrap; gap: 4px 9px; }
+.texure-layout-menu > :first-child { display: flex; width: 18px; justify-content: center; }
+.texure-layout-menu > :first-child svg { max-width: 18px; max-height: 18px; }
+@container (min-width: 800px) {
+  .texure-layout-setup { display: flex; align-items: center; }
+  .texure-layout-paragraph { column-gap: 18px; padding-inline: 10px; }
+  .texure-layout-menu { flex-direction: column; gap: 4px; padding: 8px 6px 4px; }
+  .texure-layout-menu > :first-child { width: auto; height: 36px; align-items: center; }
+  .texure-layout-menu > :first-child svg { max-width: none; max-height: none; }
+}
+
+/* The text area shows while a ruler has the keyboard. */
+.texure-page-ruler:focus-within ~ .latex-page::before,
+.texure-vertical-place:focus-within ~ .latex-page::before {
   content: "";
   position: absolute;
   inset: var(--page-top) var(--page-right) var(--page-bottom) var(--page-left);

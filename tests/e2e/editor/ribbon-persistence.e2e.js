@@ -28,7 +28,7 @@ test('an invalid saved ribbon tab recovers Home, including after an equation and
       sessionStorage.setItem('test-ribbon-seeded', 'true');
     }
   });
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page).toHaveTitle('Modern LaTex');
   await expect(button(page, 'File menu')).toBeVisible();
   await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
@@ -56,7 +56,7 @@ for (const [key, name] of [['insert', 'Insert'], ['view', 'View']]) {
       localStorage.setItem('texure.ribbon.activeTab', value);
       localStorage.setItem('texure.ribbon.collapsed', 'false');
     }, key);
-    await page.goto(baseURL);
+    await page.goto(new URL('?mode=document', baseURL).href);
     await expect(page).toHaveTitle('Modern LaTex');
     await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
     await expect(editor(page)).toBeVisible();

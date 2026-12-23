@@ -18,7 +18,7 @@ async function menu(page, name) {
 test.beforeEach(async ({ page, context, baseURL }) => { await blockExternalRequests(page, context, baseURL); });
 
 test('history restore updates the visual editor and survives another edit', async ({ page, baseURL }) => {
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await src(page).fill(before);
   await page.getByRole('button', { name: 'Version history', exact: true }).click();
   const history = page.getByRole('dialog', { name: 'Version history' });
@@ -43,7 +43,7 @@ test('history restore updates the visual editor and survives another edit', asyn
 });
 
 test('invalid names cannot replace a valid name, and empty save gets the right filename', async ({ page, baseURL }) => {
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const rename = page.getByRole('button', { name: 'Rename document' });
   await rename.click();
   const input = page.getByLabel('Document name');
@@ -67,7 +67,7 @@ test('invalid names cannot replace a valid name, and empty save gets the right f
 });
 
 test('corrupt future storage is not overwritten and the editor remains usable', async ({ page, baseURL }) => {
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(src(page)).toBeVisible();
   await page.evaluate(async () => {
     await new Promise((resolve, reject) => {
@@ -92,7 +92,7 @@ test('corrupt future storage is not overwritten and the editor remains usable', 
 
 
 test('slow startup loads the saved draft before accepting edits', async ({ page, baseURL }) => {
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await src(page).fill(before);
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
   await page.addInitScript(() => {
@@ -126,7 +126,7 @@ test('slow startup loads the saved draft before accepting edits', async ({ page,
 
 
 test('immediate unload warns while the latest edits have not been saved', async ({ page, baseURL }) => {
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page.getByText('Autosave on this browser')).toBeVisible();
   await src(page).fill(after);
   const warned = await page.evaluate(() => {
@@ -152,7 +152,7 @@ test('restoring the current version refreshes a stale draft before reopening', a
       ? originalSetInterval(() => { if (window.allowTestAutosave) callback(...args); }, delay)
       : originalSetInterval(callback, delay, ...args);
   });
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await src(page).fill(before);
   await page.getByRole('button', { name: 'Version history', exact: true }).click();
   const history = page.getByRole('dialog', { name: 'Version history' });

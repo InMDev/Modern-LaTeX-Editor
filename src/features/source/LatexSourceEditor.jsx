@@ -1,5 +1,6 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { documentOutline } from '../../lib/customLatex';
+import { visualShortcut } from '../../lib/visualShortcuts';
 import { highlightLatex } from './highlightLatex';
 import { relatedLinks } from './outlineNavigation';
 import { sourceOffsets } from './sourceOffsets';
@@ -79,7 +80,8 @@ function offsetAtPoint(input, mirror, x, y) {
   }
 }
 
-export default function LatexSourceEditor({ value, onChange, toolsOpen, onCloseTools, navigate, selectionRequest, onNavigated, diagnostics, inputRef: externalRef }) {
+// With `onHistory` the host keeps the undo history. Otherwise it is the browser's own.
+export default function LatexSourceEditor({ value, onChange, onHistory, toolsOpen, onCloseTools, navigate, selectionRequest, onNavigated, diagnostics, inputRef: externalRef }) {
   const localRef = useRef(null);
   const inputRef = externalRef || localRef;
   const highlightRef = useRef(null);
@@ -92,6 +94,8 @@ export default function LatexSourceEditor({ value, onChange, toolsOpen, onCloseT
   const [menu, setMenu] = useState(null);
   const offsets = useMemo(() => sourceOffsets(value), [value]);
   const displayValue = useMemo(() => value.replace(/\r\n?/g, '\n'), [value]);
+  // A file from Windows keeps its line endings.
+  const allCrlf = useMemo(() => value.includes('\r\n') && !/[^\r]\n|^\n|\r(?!\n)/.test(value), [value]);
   const tokens = useMemo(() => highlightLatex(displayValue), [displayValue]);
   const outline = useMemo(() => toolsOpen ? documentOutline(value) : null, [toolsOpen, value]);
   const { matches, error, pending, replace } = useSourceSearch(value, toolsOpen ? query : '', regex, applyReplacement);
@@ -136,6 +140,20 @@ export default function LatexSourceEditor({ value, onChange, toolsOpen, onCloseT
     registry.set('texure-compiler-error', highlight);
     return () => registry.delete('texure-compiler-error');
   }, [diagnostics, painted, offsets]);
+
+  const historyHandler = useRef(onHistory);
+  historyHandler.current = onHistory;
+  useEffect(() => {
+    // The Edit menu and touch gestures undo without a key.
+    const input = inputRef.current;
+    const onBeforeInput = event => {
+      if (!historyHandler.current || event.defaultPrevented || !/^history(?:Undo|Redo)$/.test(event.inputType)) return;
+      event.preventDefault();
+      historyHandler.current(event.inputType === 'historyUndo' ? 'undo' : 'redo');
+    };
+    input.addEventListener('beforeinput', onBeforeInput);
+    return () => input.removeEventListener('beforeinput', onBeforeInput);
+  }, []);
 
   function syncScroll() {
     highlightRef.current.scrollTop = inputRef.current.scrollTop;
@@ -218,7 +236,9 @@ export default function LatexSourceEditor({ value, onChange, toolsOpen, onCloseT
         </pre>
         <textarea ref={inputRef} className="source-editor__input" aria-label="LaTeX source" value={displayValue} spellCheck="false"
           onChange={event => {
-            onChange(pendingValue.current ?? event.target.value, event.nativeEvent?.inputType);
+            const typed = allCrlf ? event.target.value.replace(/\n/g, '\r\n') : event.target.value;
+            const caret = event.target.selectionStart;
+            onChange(pendingValue.current ?? typed, event.nativeEvent?.inputType, allCrlf ? sourceOffsets(typed).toSource(caret) : caret);
             pendingValue.current = null;
           }}
           onSelect={event => { if (toolsOpen) setPosition(offsets.toSource(event.target.selectionStart)); }}
@@ -233,6 +253,11 @@ export default function LatexSourceEditor({ value, onChange, toolsOpen, onCloseT
             navigationScroll.current = null;
           }}
           onKeyDown={event => {
+            const command = onHistory && visualShortcut(event.nativeEvent);
+            if (command === 'undo' || command === 'redo') {
+              event.preventDefault();
+              onHistory(command);
+            }
             if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) contextMenu(event, true);
           }}
           onContextMenu={event => contextMenu(event, event.button !== 2)}

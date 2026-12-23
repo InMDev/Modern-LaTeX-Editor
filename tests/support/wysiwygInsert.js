@@ -29,8 +29,6 @@ export const insertButtons = {
   displayEquation: /^Display Equation/,
   inlineCode: 'Inline Code',
   codeBlock: 'Code Block',
-  hspace: /^Horizontal Space/,
-  vspace: /^Vertical Space/,
   pageBreak: /^Page Break/,
   link: 'Link',
   image: 'Image',

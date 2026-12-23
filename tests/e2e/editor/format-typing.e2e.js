@@ -16,7 +16,7 @@ const LINE_END = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End';
 async function expectRibbon(page) {
   const tablist = page.getByRole('tablist', { name: 'Ribbon Tabs' });
   await expect(tablist).toBeVisible();
-  await expect(tablist.getByRole('tab')).toHaveText(['Home', 'Insert', 'View']);
+  await expect(tablist.getByRole('tab')).toHaveText(['Home', 'Insert', 'Layout', 'View']);
   await expect(tablist.getByRole('tab', { name: 'Home', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('tabpanel')).toHaveCount(1);
   const home = page.getByRole('tabpanel', { name: 'Home' });
@@ -105,7 +105,7 @@ const blockedRequests = new WeakMap();
 test.use({ viewport: { width: 1920, height: 900 } });
 test.beforeEach(async ({ page, context, baseURL }) => {
   blockedRequests.set(page, await blockExternalRequests(page, context, baseURL));
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page).toHaveTitle('Modern LaTex');
   await expect(editor(page)).toBeVisible();
   await expectRibbon(page);

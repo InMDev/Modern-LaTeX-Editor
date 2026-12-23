@@ -63,6 +63,7 @@ describe('paragraph structure', () => {
 
   it('drops editor-inserted trailing and empty-paragraph line breaks', () => {
     expect(htmlToLatex('<p>Text<br></p><p><br></p><p>More</p>')).toBe('Text\n\nMore');
+    expect(htmlToLatex('<p>Text</p><br><p>More</p>')).toBe('Text\n\nMore');
   });
 });
 
@@ -201,12 +202,21 @@ describe('indentation', () => {
     expect(htmlToLatex(latexToHtml(doc(latex)))).toBe(latex);
   });
 
-  it.each(['h1', 'h2', 'h3', 'h4', 'blockquote'])('roundtrips indented %s', (tag) => {
+  it.each(['h1', 'h2', 'h3', 'h4'])('roundtrips indented %s', (tag) => {
     const latex = htmlToLatex(`<${tag} style="margin-left: 48px">X</${tag}>`);
     expect(latex).toContain('\\leftskip=36pt');
     const el = toDom(doc(latex)).querySelector(tag);
     expect(el.style.marginLeft).toBe('48px');
     expect(htmlToLatex(latexToHtml(doc(latex)))).toBe(latex);
+  });
+
+  it('indents a quote inside its environment, which resets an indent from outside', () => {
+    const latex = htmlToLatex('<blockquote style="margin-left: 48px">X</blockquote>');
+    expect(latex).toBe('\\begin{quote}\n{\\leftskip=36pt\\relax\nX\n\\par}\n\\end{quote}');
+    expect(toDom(doc(latex)).querySelector('blockquote p').style.marginLeft).toBe('48px');
+    expect(htmlToLatex(latexToHtml(doc(latex)))).toBe(latex);
+    // Documents saved with the older spelling still show their indent, and the next edit makes it work in the PDF.
+    expect(htmlToLatex(latexToHtml(doc('{\\leftskip=36pt\\relax\n\\begin{quote}\nX\n\\end{quote}\n\\par}')))).toBe(latex);
   });
 });
 
@@ -808,7 +818,9 @@ describe('indent combined with alignment', () => {
   const advance = '{\\advance\\leftskip by 18pt\\relax x\\par}';
   it.each([
     ['verb', `Use \\verb|${advance}| here`, (root) => expect(root.textContent).toContain('\\advance\\leftskip')],
-    ['a comment', `Keep % ${advance}\nthis`, (root) => expect(root.textContent).not.toContain('x\\par')],
+    ['a comment', `Keep % ${advance}\nthis`, (root) => {
+      expect(root.querySelector('.texure-comment textarea').value).toBe(`% ${advance}`);
+    }],
     ['inline math', `Math $${advance}$ end`, (root) => {
       expect(root.querySelector('.math-inline').getAttribute('data-latex')).toBe(encodeURIComponent(advance));
     }],
@@ -865,7 +877,7 @@ describe('indent lengths after sanitizing', () => {
   it.each([
     ['2cm', '75.874px', '56.906pt'],
     ['10mm', '37.937px', '28.453pt'],
-    ['1in', '96.36px', '72.27pt'],
+    ['1in', '1in', '1in'],
     ['1ex', '1ex', '1ex'],
     ['2em', '2em', '2em'],
     ['-18pt', '-24px', '-18pt'],

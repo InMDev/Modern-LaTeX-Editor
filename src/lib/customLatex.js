@@ -1,13 +1,23 @@
+import { paragraphGroupAt } from './paragraphFormat';
+
 // Commands and environments interpreted by the visual renderer, including its layout primitives.
 const bracedCommands = new Set((
   'section subsection subsubsection paragraph textbf textit textmd textup underline texttt textrm textsf justify'
 ).split(' '));
-const visualCommands = new Set([...bracedCommands, ...(
-  'fontsize selectfont tiny scriptsize footnotesize small normalsize large Large LARGE huge Huge ' +
-  'textcolor colorbox href includegraphics hspace vspace newpage item par ' +
+const sizeCommands = new Set('tiny scriptsize footnotesize small normalsize large Large LARGE huge Huge'.split(' '));
+const visualCommands = new Set([...bracedCommands, ...sizeCommands, ...(
+  'fontsize selectfont ' +
+  'textcolor colorbox href includegraphics hspace vspace newpage clearpage item par ' +
   'leftskip advance relax parindent dimexpr linewidth textbackslash textasciicircum textasciitilde'
 ).split(' ')]);
 const visualEnvironments = new Set(['quote', 'quotation', 'flushleft', 'center', 'flushright', 'justify', 'itemize', 'enumerate']);
+// Braces after these belong to the command, up to this many arguments. The URL of \href is consumed before its label.
+const argumentCount = new Map([...bracedCommands, 'href', 'textbackslash', 'textasciicircum', 'textasciitilde'].map(command => [command, 1])
+  .concat([['includegraphics', 1], ['fontsize', 2], ['textcolor', 2], ['colorbox', 2]]));
+// Groups that the converter draws. It leaves any other bare group, such as {\bfseries text}, to a source field.
+const drawnGroup = /\{(?:\\fontsize\{\s*\d*\.?\d+\s*(?:pt)?\s*\}\{[^{}]*\}\\selectfont(?![A-Za-z@])|(\\leftskip\s*=|\\advance\\leftskip\s+by)[^{}]+?\\relax(?![A-Za-z@]))/iy;
+// Older drafts can hold commands with a doubled backslash, which the converter still reads.
+const doubledCommand = /\\\\[A-Za-z@]+\*?(?:\{[^{}]*\}|\[[^\]]*\])*$/;
 const literalEnvironments = new Set(['minted', 'lstlisting', 'verbatim', 'verbatim*', 'Verbatim']);
 
 // Code, \verb, math and comments are scopes whose braces don't count and whose leftskip text is never converted.
@@ -45,7 +55,8 @@ export const findScopedGroupEnd = (s, open, spans) => {
   }
   return -1;
 };
-const FOOTNOTE_HEAD = /\\footnote\s*(?:\[(\d+)\]\s*)?\{/y;
+// Inside a heading, a note needs \protect.
+const FOOTNOTE_HEAD = /(?:\\protect\s*)?\\footnote\s*(?:\[(\d+)\]\s*)?\{/y;
 export function footnoteHead(source, start = 0) {
   FOOTNOTE_HEAD.lastIndex = start;
   return FOOTNOTE_HEAD.exec(source);
@@ -66,7 +77,8 @@ export function footnoteEnd(source, open) {
 
 // Consume comments, escaped characters and inline literals together: their delimiters are data.
 const syntax = /%[^\r\n]*|\\(begin|end)[ \t]*\{([^{}\s]+)\}|\\verb\*?([^\sA-Za-z@*])[^\r\n]*?\3|\\mintinline(?:\[[^\]]*\])?\{[^}]*\}(?:\{[^{}]*\}|([^\s{])[^\r\n]*?\4)|\\([A-Za-z@]+)(\*)?|\\[^\r\n]|\$\$?|[{}\[\]]/g;
-const gap = /(?:[ \t\r\n]|%[^\r\n]*(?:\r\n?|\n))*/y;
+// A blank line ends the paragraph, so no argument comes after it.
+const gap = /[ \t]*(?:(?:\r\n?|\n)[ \t]*)?(?:%[^\r\n]*(?:\r\n?|\n)[ \t]*)*/y;
 
 function nextArgument(source, start) {
   gap.lastIndex = start;
@@ -132,14 +144,35 @@ function environmentEnd(source, from, environment) {
 }
 
 export const isColumnCount = (value) => /^(?:[2-9]|1[0-9]|20)$/.test(value);
+// Consecutive comment lines, and the line ending that they swallow. A blank line after them still ends the paragraph.
+const commentLines = /%[^\r\n]*(?:(?:\r\n?|\n)[ \t]*%[^\r\n]*)*(?:(?:\r\n?|\n)(?![ \t]*(?:[\r\n]|$)))?/y;
 const columnHeader = /\s*\{[ \t]*([0-9]+)[ \t]*\}/y;
+
+const plainArgument = /\{[^{}]*\}/y;
+const plainLength = /\{[^{}%]*\}/y;
+// The closing brace of every group, found in one pass so that a draft with many unfinished groups stays fast.
+function bracePairs(source, spans) {
+  const pairs = new Map();
+  const open = [];
+  for (let k = 0; k < source.length; k++) {
+    const span = codeSpanAt(spans, k);
+    if (span) k = span[1] - 1;
+    else if (source[k] === '\\') k++;
+    else if (source[k] === '{') open.push(k);
+    else if (source[k] === '}' && open.length) pairs.set(open.pop(), k);
+  }
+  return pairs;
+}
 
 // Ordinary control words with arguments and named environments. Only column regions
 // need comment ranges, to keep commented delimiters and their line endings literal.
-function* scanRanges(source, columnSyntax, includeMath) {
+function* scanRanges(source, columnSyntax, includeMath, comments) {
   const tokens = new RegExp(syntax);
   let mathClose = '';
   let mathStart = 0;
+  let spans;
+  let groups;
+  const argumentAt = new Set();
   for (let tag; (tag = tokens.exec(source));) {
     const [raw, boundary, environment, verbDelimiter, , command, star] = tag;
     if (mathClose) {
@@ -162,6 +195,37 @@ function* scanRanges(source, columnSyntax, includeMath) {
       tokens.lastIndex ||= source.length;
       if (closed && includeMath) yield [tag.index, tokens.lastIndex, false, 'math'];
       else yield [tag.index, tokens.lastIndex, false];
+      continue;
+    }
+    if (raw === '{') {
+      const found = paragraphGroupAt(source, tag.index, (open) => findScopedGroupEnd(source, open, spans ??= findCodeSpans(source)));
+      if (!found || codeSpanAt(spans, found.tail)) {
+        if (!comments || argumentAt.has(tag.index) || doubledCommand.test(source.slice(Math.max(0, tag.index - 80), tag.index))) continue;
+        groups ??= bracePairs(source, spans ??= findCodeSpans(source));
+        const close = groups.get(tag.index);
+        if (close === undefined) continue;
+        drawnGroup.lastIndex = tag.index;
+        const drawn = drawnGroup.exec(source);
+        if (drawn && (!drawn[1] || /\\par\s*$/.test(source.slice(drawnGroup.lastIndex, close)))) continue;
+        tokens.lastIndex = close + 1;
+        yield [tag.index, close + 1, false];
+        continue;
+      }
+      // Scan the body by itself, so unfinished LaTeX in it cannot consume the end of the group.
+      const inner = [...scanRanges(source.slice(found.body, found.tail).trimEnd(), columnSyntax, includeMath, comments)];
+      let columns = 0;
+      if (inner.some(([, , , kind]) => (kind === 'begin' ? ++columns : kind === 'end' ? --columns : 0) < 0) || columns) continue;
+      yield [tag.index, found.body, false, 'paragraph-open', found.group];
+      for (const [from, to, ...rest] of inner) yield [from + found.body, to + found.body, ...rest];
+      yield [found.tail, found.end, false, 'paragraph-close'];
+      tokens.lastIndex = found.end;
+      continue;
+    }
+    if (comments && raw.startsWith('%')) {
+      commentLines.lastIndex = tag.index;
+      commentLines.exec(source);
+      tokens.lastIndex = commentLines.lastIndex;
+      yield [tag.index, tokens.lastIndex, false, 'comment'];
       continue;
     }
     if (columnSyntax && raw.startsWith('%')) {
@@ -204,7 +268,7 @@ function* scanRanges(source, columnSyntax, includeMath) {
     } else if (verbDelimiter) {
       yield [tag.index, tokens.lastIndex, false];
     } else if (command) {
-      if (command === 'footnote' && !star) {
+      if ((command === 'footnote' || command === 'protect') && !star) {
         const head = footnoteHead(source, tag.index);
         if (head) {
           const close = footnoteEnd(source, tag.index + head[0].length - 1);
@@ -215,6 +279,7 @@ function* scanRanges(source, columnSyntax, includeMath) {
           }
         }
       }
+      let drawn = visualCommands.has(command) && !star;
       // The URL and image options are opaque; the link label is still ordinary visual prose.
       if (command === 'href' || command === 'url' || command === 'includegraphics') {
         if (command === 'includegraphics' && source[tokens.lastIndex] === '[') tokens.lastIndex = argumentEnd(source, tokens.lastIndex);
@@ -222,16 +287,37 @@ function* scanRanges(source, columnSyntax, includeMath) {
           const close = source.indexOf('}', tokens.lastIndex + 1);
           tokens.lastIndex = close < 0 ? source.length : close + 1;
         }
-      } else if (['hspace', 'vspace'].includes(command) && source[tokens.lastIndex] === '{') {
-        tokens.lastIndex = argumentEnd(source, tokens.lastIndex);
+      } else if (command === 'hspace' || command === 'vspace') {
+        // The converter draws \hspace{1in} and \hspace*{1in}. Any other form, such as \vspace{\stretch{1}}, gets a source field.
+        plainLength.lastIndex = tokens.lastIndex;
+        drawn = plainLength.test(source);
+        if (drawn) tokens.lastIndex = plainLength.lastIndex;
       }
       const supportedArguments = !bracedCommands.has(command) || source[nextArgument(source, tokens.lastIndex)] === '{';
-      if (visualCommands.has(command) && supportedArguments && (!star || ['hspace', 'vspace'].includes(command))) continue;
+      // The converter reads a size only up to the end of its line, after a space.
+      const drawnSize = !comments || !sizeCommands.has(command) || /\s/.test(source[tokens.lastIndex] ?? ' ');
+      if (drawn && supportedArguments && drawnSize) {
+        let open = nextArgument(source, tokens.lastIndex);
+        for (let left = source[tokens.lastIndex - 1] === '}' && command !== 'href' ? 0 : argumentCount.get(command) ?? 0; left; left--) {
+          if (source[open] === '[') open = nextArgument(source, argumentEnd(source, open));
+          if (source[open] !== '{') break;
+          argumentAt.add(open);
+          if (left > 1) {
+            plainArgument.lastIndex = open;
+            if (!plainArgument.test(source)) break;
+            open = nextArgument(source, plainArgument.lastIndex);
+          }
+        }
+        continue;
+      }
     }
     const symbol = raw.length === 2 && raw.startsWith('\\') && !'\\{}$&#%_'.includes(raw[1]);
     if (command || symbol) {
       let end = tokens.lastIndex;
       for (let open = nextArgument(source, end); source[open] === '{' || source[open] === '['; open = nextArgument(source, end)) {
+        // The editor writes a formatted piece of text as a group of its own, which is no argument.
+        drawnGroup.lastIndex = open;
+        if (drawnGroup.test(source)) break;
         end = argumentEnd(source, open);
       }
       tokens.lastIndex = end;
@@ -242,9 +328,9 @@ function* scanRanges(source, columnSyntax, includeMath) {
 }
 
 // Match column delimiters only after the scanner has isolated commands, literal examples and comments.
-export function* customLatexRanges(source, includeMath = false) {
-  if (!source.includes('multicols')) { yield* scanRanges(source, false, includeMath); return; }
-  const ranges = [...scanRanges(source, true, includeMath)];
+export function* customLatexRanges(source, includeMath = false, comments = false) {
+  if (!source.includes('multicols')) { yield* scanRanges(source, false, includeMath, comments); return; }
+  const ranges = [...scanRanges(source, true, includeMath, comments)];
   const open = [];
   const pairs = new Map();
   for (const [i, range] of ranges.entries()) {
@@ -272,7 +358,8 @@ export function* customLatexRanges(source, includeMath = false) {
       if (depth) { depth--; yield [from, to, true, 'columns-close']; }
       else yield [from, to, true];
     } else if (kind === 'comment') {
-      if (depth) yield [from, to, false];
+      if (comments) yield ranges[i];
+      else if (depth) yield [from, to, false];
     } else if (depth && !block && source.slice(from, to) === '\\columnbreak') {
       yield [from, to, true, 'column-break'];
     } else {
@@ -281,20 +368,20 @@ export function* customLatexRanges(source, includeMath = false) {
   }
 }
 
-export function mapCustomLatex(source, prose, custom, { includeMath = false, renderColumns } = {}) {
+export function mapCustomLatex(source, prose, custom, { includeMath = false, comments = false, renderColumns } = {}) {
   let output = '';
   let offset = 0;
   const columns = [];
-  for (const [start, end, block, kind, count] of customLatexRanges(source, includeMath)) {
+  for (const [start, end, block, kind, detail] of customLatexRanges(source, includeMath, comments)) {
     output += prose(source.slice(offset, start));
     if (renderColumns && kind === 'columns-open') {
-      columns.push({ before: output, count, start });
+      columns.push({ before: output, count: detail, start });
       output = '';
     } else if (renderColumns && kind === 'columns-close') {
       const section = columns.pop();
       output = section.before + renderColumns(output, section.count, source.slice(section.start, end));
     } else {
-      output += custom(source.slice(start, end), block, kind, start);
+      output += custom(source.slice(start, end), block, kind, start, detail);
     }
     offset = end;
   }

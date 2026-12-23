@@ -3,11 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { blockExternalRequests } from '../../support/documentJourney.js';
 import { pdfLines } from '../../support/pdf.js';
+import { customMargins, openLayout } from '../../support/layoutTab';
 
 test('a two-column scientific article retains its section links and units after a margin edit', async ({ page, context, baseURL, browser }, info) => {
   test.setTimeout(120000);
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });
   const article = String.raw`\documentclass{article}
 \usepackage[margin=1in]{geometry}
@@ -26,8 +27,8 @@ See \ref{sec:result}.
   const editor = page.getByRole('textbox', { name: 'Visual editor' });
   await expect(editor.locator('.texure-columns')).toHaveCSS('column-count', '2');
   await expect(editor.locator('.texure-columns .katex')).toHaveCount(2);
-  await page.getByText('Page layout', { exact: true }).click();
-  await page.getByLabel('Left margin (in)', { exact: true }).fill('1.3');
+  await openLayout(page);
+  await customMargins(page, { Left: '1.3' });
   await expect(source).toHaveValue(/left=1\.3in/);
   await expect(editor.locator(':scope > p').first()).toHaveText('Control paragraph.');
   await source.press('ControlOrMeta+f');
@@ -68,7 +69,7 @@ See \ref{sec:result}.
 test('a compiler error inside multicols jumps to the authored line after package inference', async ({ page, context, baseURL }) => {
   test.setTimeout(180000);
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });
   const article = String.raw`\documentclass{article}
 \begin{document}

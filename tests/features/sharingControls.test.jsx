@@ -60,9 +60,9 @@ it('publishes only after consent, shows service and project errors, and makes sn
   const getProject = vi.fn().mockRejectedValueOnce(new Error('Missing image')).mockResolvedValue(paper());
   const fetch = vi.fn().mockImplementationOnce(() => pending.promise).mockResolvedValueOnce(Response.json({ id }));
   vi.stubGlobal('fetch', fetch);
-  const view = render(<ShareButton getProject={getProject} document disabled />);
+  const view = render(<ShareButton getProject={getProject} label="Share document" disabled />);
   expect(button('Share document').disabled).toBe(true);
-  view.rerender(<ShareButton getProject={getProject} document />);
+  view.rerender(<ShareButton getProject={getProject} label="Share document" />);
   button('Share document').focus();
   click('Share document');
   expect(screen.getByRole('dialog', { name: 'Share project' }).open).toBe(true);

@@ -39,7 +39,7 @@ test.use({ viewport: { width: 1920, height: 900 } });
 test('multicols edits rebuild with scoped columns and native PDF positions', async ({ page, context, baseURL }, testInfo) => {
   test.setTimeout(150000);
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await source(page).fill(doc(body));
   const section = editor(page).locator('.texure-columns');
   await expect(section).toHaveCSS('column-count', '3');
@@ -67,7 +67,7 @@ test('multicols edits rebuild with scoped columns and native PDF positions', asy
 test('multicols balances a whole body automatically in both the editor and the native PDF', async ({ page, context, baseURL }, testInfo) => {
   test.setTimeout(150000);
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const markers = Array.from({ length: 24 }, (_, i) => 'Row' + String.fromCharCode(65 + i));
   const body = markers.join('\n\n');
   const section = editor(page).locator('.texure-columns');
@@ -95,7 +95,7 @@ test('multicols balances a whole body automatically in both the editor and the n
 
 test('multicols HTML export respects column breaks offline and reflows on narrow screens', async ({ page, context, browser, baseURL }, testInfo) => {
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await source(page).fill(doc(body));
   const html = testInfo.outputPath('columns.html');
   await download(page, 'Export accessible HTML', html);
@@ -118,7 +118,7 @@ test('multicols HTML export respects column breaks offline and reflows on narrow
 
 test('multicols contains wide equations and tables and preserves authored float source during edits', async ({ page, context, baseURL }) => {
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const table = '\\begin{tabular}{llllll}\n' + Array(6).fill('{LongColumnEntry}').join(' & ') + ' \\\\\n\\end{tabular}';
   const figure = '\\begin{figure*}[t]\n\\caption{Wide illustration}\n\\end{figure*}';
   const math = '\\[' + 'a+b+'.repeat(32) + 'c\\]';

@@ -26,7 +26,7 @@ const blockedByPage = new WeakMap();
 test.use({ viewport: { width: 1920, height: 900 } });
 test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
   blockedByPage.set(page, await blockExternalRequests(page, context, baseURL));
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page).toHaveTitle('Modern LaTex');
   await expect(button(page, 'File menu')).toBeVisible();
   await expect(button(page, 'Split')).toBeVisible();

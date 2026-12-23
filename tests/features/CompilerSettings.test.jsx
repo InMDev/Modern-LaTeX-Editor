@@ -11,6 +11,7 @@ vi.mock('../../src/lib/browserCompiler', () => ({
 
 // Mock getSelection
 global.window.getSelection = () => ({
+  rangeCount: 0,
   removeAllRanges: vi.fn(),
   addRange: vi.fn(),
   toString: () => '',

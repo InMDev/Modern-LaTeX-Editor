@@ -8,6 +8,10 @@ const entry = '% preserved\r\n@string{inst = "Institute"}\r\n@book(ledger,\r\n a
 const chapter = 'First TARGET second.\n% \\cite{ledger}\n';
 const document = '\\documentclass{article}\n\\begin{document}\n\\input{chapter}\nDocument citation \\cite{ledger}.\n\\end{document}\n';
 const button = (page, name) => page.getByRole('button', { name, exact: true });
+async function openBibliography(page) {
+  await button(page, 'File menu').click();
+  await page.getByRole('menuitem', { name: /^Bibliography/ }).click();
+}
 const file = (name, content) => ({ name, mimeType: mime, buffer: Buffer.from(content) });
 
 export function bibliographyJourneys(test) {
@@ -20,7 +24,7 @@ export function bibliographyJourneys(test) {
     await button(page, 'chapter.tex').click();
     await expect(source).toHaveValue(chapter);
     await source.evaluate(el => { el.focus(); el.setSelectionRange(6, 12); });
-    const open = () => button(page, 'Bibliography').click();
+    const open = () => openBibliography(page);
     const dialog = page.getByRole('dialog', { name: 'Bibliography' });
     await open();
     await expect(button(dialog, 'Add missing entry ledger')).toBeVisible();
@@ -30,6 +34,10 @@ export function bibliographyJourneys(test) {
     await expect(source).toHaveValue(chapter.replace('TARGET', '\\cite{ledger}'));
     await expect(source).toBeFocused();
     expect(await source.evaluate(el => el.selectionStart)).toBe('First \\cite{ledger}'.length);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(source).toHaveValue(chapter);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect(source).toHaveValue(chapter.replace('TARGET', '\\cite{ledger}'));
 
     await open();
     await expect(dialog.getByText(/references.bib · 2 citations/)).toBeVisible();
@@ -91,7 +99,7 @@ export function bibliographyJourneys(test) {
     await page.getByLabel('Import project files').setInputFiles([file('main.tex', document), file('refs.bib', entry)]);
     await button(page, 'main.tex').click();
     await source.fill(document.replace('\\input{chapter}', '\\cite{absent}'));
-    const open = () => button(page, 'Bibliography').click();
+    const open = () => openBibliography(page);
     const dialog = page.getByRole('dialog', { name: 'Bibliography' });
     await open();
     for (const [text, pattern] of [['@misc{partial}\n@book{a,title={oops}', /Unclosed|Expected/], ['@misc{partial}\n@book{ledger}', /already exists/]]) {
@@ -127,7 +135,7 @@ export function bibliographyJourneys(test) {
     await expect(page.getByRole('status', { name: '' }).filter({ hasText: 'Saved on this browser' })).toBeVisible();
     const stale = await context.newPage();
     await stale.goto(new URL('?mode=project', baseURL).href);
-    await button(stale, 'Bibliography').click();
+    await openBibliography(stale);
     const staleDialog = stale.getByRole('dialog', { name: 'Bibliography' });
     await button(staleDialog, 'Edit ledger').click();
     await staleDialog.getByLabel('Title', { exact: true }).fill('Stale copy');
@@ -142,7 +150,7 @@ export function bibliographyJourneys(test) {
     await expect(staleDialog.getByLabel('Title', { exact: true })).toHaveValue('Stale copy');
     await page.reload();
     await expect(source).toHaveValue(newer);
-    await button(page, 'Bibliography').click();
+    await openBibliography(page);
     const fresh = page.getByRole('dialog', { name: 'Bibliography' });
     await button(fresh, 'Edit ledger').click();
     await expect(fresh.getByLabel('Title', { exact: true })).toHaveValue('Newest Ledger');

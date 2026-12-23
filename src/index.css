@@ -38,15 +38,18 @@
     text-shadow: none !important;
 }
 
-/* Paragraph spacing and indents */
+/* Paragraph spacing and indents. These defaults give way to the formatting that a paragraph carries itself. */
+.latex-render-visual-editor :is(li, .texure-inline-code) {
+    text-indent: 0;
+}
 .latex-render-visual-editor p {
     font-family: 'KaTeX_Main', 'Latin Modern Roman', 'Computer Modern', 'Source Serif Pro', serif !important;
     font-size: var(--page-font, 10pt) !important;
     line-height: var(--page-leading, 1.25) !important;
     text-align: justify;
-    text-indent: 1.5em !important;
-    margin-top: 0 !important;
-    margin-bottom: 0 !important;
+    text-indent: 1.5em;
+    margin-top: 0;
+    margin-bottom: 0;
 }
 
 /* First paragraph of document or after structural blocks should not be indented */
@@ -55,11 +58,11 @@
 .latex-render-visual-editor h2 + p,
 .latex-render-visual-editor h3 + p,
 .latex-render-visual-editor h4 + p,
-.latex-render-visual-editor div + p,
+.latex-render-visual-editor div:not([data-texure-latex]) + p, /* TeX does indent after \vspace and \newpage */
 .latex-render-visual-editor blockquote + p,
 .latex-render-visual-editor .texure-codeblock + p,
 .latex-render-visual-editor .math-block + p {
-    text-indent: 0 !important;
+    text-indent: 0;
 }
 
 /* Sections and Headings (LaTeX Standard Article sizes) */
@@ -69,9 +72,9 @@
     font-weight: bold !important;
     color: #000000 !important;
     text-align: left;
-    margin-top: 1.8em !important;
-    margin-bottom: 0.6em !important;
-    text-indent: 0 !important;
+    margin-top: 1.8em;
+    margin-bottom: 0.6em;
+    text-indent: 0;
 }
 
 .latex-render-visual-editor h2 {
@@ -80,9 +83,9 @@
     font-weight: bold !important;
     color: #000000 !important;
     text-align: left;
-    margin-top: 1.5em !important;
-    margin-bottom: 0.5em !important;
-    text-indent: 0 !important;
+    margin-top: 1.5em;
+    margin-bottom: 0.5em;
+    text-indent: 0;
 }
 
 .latex-render-visual-editor h3 {
@@ -91,9 +94,9 @@
     font-weight: bold !important;
     color: #000000 !important;
     text-align: left;
-    margin-top: 1.2em !important;
-    margin-bottom: 0.4em !important;
-    text-indent: 0 !important;
+    margin-top: 1.2em;
+    margin-bottom: 0.4em;
+    text-indent: 0;
 }
 
 .latex-render-visual-editor h4 {
@@ -102,9 +105,9 @@
     font-weight: bold !important;
     color: #000000 !important;
     text-align: left;
-    margin-top: 1em !important;
-    margin-bottom: 0.3em !important;
-    text-indent: 0 !important;
+    margin-top: 1em;
+    margin-bottom: 0.3em;
+    text-indent: 0;
 }
 
 /* Quote/Blockquote environment */
@@ -112,25 +115,26 @@
     font-family: 'KaTeX_Main', 'Latin Modern Roman', 'Computer Modern', 'Source Serif Pro', serif !important;
     font-size: 9pt !important; /* LaTeX \small */
     line-height: var(--page-leading, 1.25) !important;
+    font-style: normal;
     margin-left: 0;
-    margin-right: 2.5em !important;
-    padding-left: 2.5em !important;
-    margin-top: 1em !important;
-    margin-bottom: 1em !important;
+    margin-right: 0;
+    padding: 0 2.5em !important; /* A paragraph's own indents are margins and add to these */
+    margin-top: 1em;
+    margin-bottom: 1em;
     border-left: none !important; /* Override web-style left border */
     color: #000000 !important;
 }
 
 .latex-render-visual-editor blockquote p {
-    text-indent: 0 !important;
+    text-indent: 0;
     font-size: 9pt !important;
 }
 
 /* Lists environment */
 .latex-render-visual-editor ul,
 .latex-render-visual-editor ol {
-    margin-top: 0.8em !important;
-    margin-bottom: 0.8em !important;
+    margin-top: 0.8em;
+    margin-bottom: 0.8em;
     padding-left: 2.5em !important;
 }
 
@@ -150,13 +154,13 @@
     font-family: 'KaTeX_Main', 'Latin Modern Roman', 'Computer Modern', 'Source Serif Pro', serif !important;
     font-size: var(--page-font, 10pt) !important;
     line-height: var(--page-leading, 1.25) !important;
-    margin-top: 0.2em !important;
-    margin-bottom: 0.2em !important;
+    margin-top: 0.2em;
+    margin-bottom: 0.2em;
     color: #000000 !important;
 }
 
 .latex-render-visual-editor li p {
-    text-indent: 0 !important;
+    text-indent: 0;
 }
 
 .latex-render-visual-editor .math-inline,
@@ -225,6 +229,8 @@
     border: 1px solid #e2e8f0 !important;
     box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05) !important;
     padding: var(--page-top, 1in) var(--page-right, 1in) var(--page-bottom, 1in) var(--page-left, 1in) !important;
+    column-count: var(--page-columns, auto);
+    column-gap: 10pt;
     box-sizing: border-box !important;
 }
 
@@ -277,6 +283,14 @@
   color: #334155;
   font: 0.88em/1.4 monospace;
   vertical-align: middle;
+}
+
+.latex-render-visual-editor .texure-comment textarea {
+  border-color: transparent;
+  background: transparent;
+  color: #64748b;
+  font-style: italic;
+  resize: none;
 }
 
 .latex-render-visual-editor input.texure-footnote {

@@ -472,7 +472,7 @@ UNKNOWN
     t.innerHTML = html;
     const img = t.content.querySelector('img');
     expect(img?.getAttribute('src')).toBe('');
-    expect(img?.getAttribute('data-texure-img-width')).toBe('1');
+    expect(img?.getAttribute('data-texure-img-options')).toBe('');
   });
 
   it('htmlToLatex converts back common structures (roundtrip smoke test)', () => {
@@ -715,8 +715,7 @@ Text after.
     expect(out).toContain('Cm');
     expect(out).toContain('{\\leftskip=6pt\\relax');
     expect(out).toContain('Pad');
-    expect(out).toContain('{\\leftskip=4.5pt\\relax');
-    expect(out).toContain('Indent');
+    expect(out).toContain('{\\relax\n\\noindent\\hspace*{4.5pt}Indent');
     expect(out).toContain('Zero');
     expect(out).toContain('Unsupported');
   });
@@ -797,7 +796,8 @@ Text after.
 
     const plainImg = imgs.find((img) => img.getAttribute('src') === '/img"plain.png');
     expect(plainImg).toBeTruthy();
-    expect(plainImg?.getAttribute('data-texure-img-width')).toBe('1');
+    expect(plainImg?.getAttribute('data-texure-img-width')).toBeNull();
+    expect(plainImg?.getAttribute('data-texure-img-options')).toBe('');
   });
 
   it('htmlToLatex roundtrips manual spacing placeholders', () => {

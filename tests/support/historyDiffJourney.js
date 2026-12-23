@@ -3,7 +3,7 @@ import { expect } from '@playwright/test';
 export async function runHistoryDiffJourney(page, baseURL, testInfo) {
   const previous = '% Header\nOld source line\n% Footer\n';
   const current = '% Header\nNew source line\n% Footer\n';
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const source = page.getByRole('textbox', { name: 'LaTeX source' });
   await source.fill(previous);
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();

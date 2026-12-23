@@ -4,7 +4,7 @@ import { blockExternalRequests } from '../../support/documentJourney.js';
 test('a real compile error links to its source after PDF preparation and clears on repair', async ({ page, context, baseURL }) => {
   test.setTimeout(180000);
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });
   const broken = [
     '\\documentclass{article}', '\\begin{document}', '\\begin{lstlisting}',
@@ -45,7 +45,7 @@ test('a box warning jumps to its own paragraph and included-file errors stay unl
   await page.route('**/test-compiler/compile', route => route.fulfill({
     json: { status: 'failure', log: './document.tex:2: Overfull \\hbox at lines 2--3\n./chapters/other.tex:17: Missing $ inserted.' },
   }));
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });
   await source.fill('A header\nLong paragraph\nAn untouched line');
   await page.getByRole('button', { name: 'File menu' }).click();

@@ -1,0 +1,85 @@
+% Real minted colors code with a program outside of TeX, which the browser compiler cannot run. This stand-in has its
+% commands and prints the code without colors. Options that only the real package knows are ignored.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{minted}[2026/12/22 Texure stand-in without colors]
+\RequirePackage{fancyvrb,float}
+\let\mint@within\@empty
+\DeclareOption{section}{\def\mint@within{[section]}}
+\DeclareOption{chapter}{\def\mint@within{[chapter]}}
+\DeclareOption*{}
+\ProcessOptions\relax
+
+\ExplSyntaxOn
+\tl_new:N \mint@options
+\tl_new:N \mint@settings
+\cs_new_protected:Npn \mint@set #1#2 { \tl_put_right:Nn \mint@options { #1 = {#2} , } }
+\cs_new_protected:Npn \mint@key #1#2 {
+  \str_case:nnF {#1} {
+    { linenos } { \str_if_eq:nnTF {#2} { false } { \mint@set { numbers } { none } } { \mint@set { numbers } { left } } }
+    { breaklines } { \str_if_eq:nnF {#2} { false } { \mint@set { formatcom* } { \mint@breaklines } } }
+    { mathescape } { \str_if_eq:nnF {#2} { false } { \mint@set { codes } { \mint@mathcodes } } }
+  } { \cs_if_exist:cT { KV@FV@#1 } { \mint@set {#1} {#2} } }
+}
+\cs_new_protected:Npn \mint@flag #1 {
+  \str_case:nnF {#1} { { linenos } { } { breaklines } { } { mathescape } { } }
+    { \cs_if_exist:cT { KV@FV@#1 } { \tl_put_right:Nn \mint@options { #1 , } } \use_none:nnn }
+  \mint@key {#1} { true }
+}
+\cs_new_protected:Npn \mint@parse #1 { \keyval_parse:NNn \mint@flag \mint@key {#1} }
+\cs_generate_variant:Nn \keyval_parse:NNn { NNv }
+% #1 is what to do with the options, #2 are the options and #3 is the language.
+\cs_new_protected:Npn \mint@with #1#2#3 {
+  \tl_clear:N \mint@options
+  \keyval_parse:NNv \mint@flag \mint@key { mint@settings }
+  \tl_if_exist:cT { mint@settings@#3 } { \keyval_parse:NNv \mint@flag \mint@key { mint@settings@#3 } }
+  \mint@parse {#2}
+  \use:e { \exp_not:n {#1} [ { \exp_not:V \mint@options } ] }
+}
+\NewDocumentCommand \setminted { o m } {
+  \IfNoValueTF {#1} { \tl_put_right:Nn \mint@settings { #2 , } } {
+    \tl_if_exist:cF { mint@settings@#1 } { \tl_new:c { mint@settings@#1 } }
+    \tl_put_right:cn { mint@settings@#1 } { #2 , }
+  }
+}
+\ExplSyntaxOff
+\newcommand\setmintedinline[2][]{}
+\newcommand\usemintedstyle[2][]{}
+\def\mint@mathcodes{\catcode`\$=3 \catcode`\^=7 \catcode`\_=8 }
+\def\mint@breaklines{\def\FancyVerbFormatLine##1{\parbox[t]{\linewidth}{\raggedright\strut##1\strut}}}
+
+% Code blocks and files. An empty block is not an error.
+\newenvironment{minted}[2][]{\VerbatimEnvironment\mint@with{\begin{Verbatim}}{#1}{#2}}{\end{Verbatim}}
+\newcommand\inputminted[3][]{\mint@with{\VerbatimInput}{#1}{#2}{#3}}
+\let\mint@Error\FV@Error
+\def\mint@empty{Empty verbatim environment}
+\def\FV@Error#1#2{\def\mint@error{#1}\ifx\mint@error\mint@empty\else\mint@Error{#1}{#2}\fi}
+
+% Code in a line. It is in braces or between two equal characters, like that of \verb. In the argument of another
+% command it is no longer verbatim, so its tokens are read once more.
+\DeclareRobustCommand\mintinline[2][]{\leavevmode\mint@read\mint@code}
+\DeclareRobustCommand\mint[2][]{\mint@read\mint@line}
+\def\mint@read#1{\begingroup\let\do\@makeother\dospecials\catcode`\{=1 \catcode`\}=2 %
+  \@ifnextchar\bgroup{\mint@braced#1}{\mint@delimited#1}}
+\def\mint@braced#1#2{\endgroup#1{#2}}
+\def\mint@delimited#1#2{\@makeother\{\@makeother\}\def\mint@until##1#2{\endgroup#1{##1}}\mint@until}
+\def\mint@code#1{\begingroup\ttfamily\let\do\@makeother\dospecials\def\@xobeysp{\ }\@vobeyspaces\@noligs
+  \endlinechar\m@ne\scantokens{#1}\endgroup}
+\def\mint@line#1{\begin{trivlist}\item\relax\mint@code{#1}\end{trivlist}}
+
+% Shortcuts for one language.
+\newcommand\newminted[3][]{\mint@name{#1}{#2code}%
+  \newenvironment{\mint@new}{\VerbatimEnvironment\mint@with{\begin{Verbatim}}{#3}{#2}}{\end{Verbatim}}%
+  \newenvironment{\mint@new*}[1]{\VerbatimEnvironment\mint@with{\begin{Verbatim}}{#3,##1}{#2}}{\end{Verbatim}}}
+\newcommand\newmint[3][]{\mint@name{#1}{#2}\expandafter\newcommand\csname\mint@new\endcsname[1][]{\mint{#2}}}
+\newcommand\newmintinline[3][]{\mint@name{#1}{#2inline}%
+  \expandafter\newcommand\csname\mint@new\endcsname[1][]{\mintinline{#2}}}
+\newcommand\newmintedfile[3][]{\mint@name{#1}{#2file}%
+  \expandafter\newcommand\csname\mint@new\endcsname[2][]{\inputminted[#3,##1]{#2}{##2}}}
+\def\mint@name#1#2{\def\mint@new{#1}\ifx\mint@new\@empty\def\mint@new{#2}\fi}
+
+\newcommand\listingscaption{Listing}
+\newcommand\listoflistingscaption{List of Listings}
+\edef\mint@float{\noexpand\newfloat{listing}{h}{lol}\mint@within}\mint@float
+\floatname{listing}{\listingscaption}
+\newcommand\listoflistings{\listof{listing}{\listoflistingscaption}}
+\endinput

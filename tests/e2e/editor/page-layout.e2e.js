@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { editor, source, selectText } from '../../support/wysiwygInsert';
 import { blockExternalRequests } from '../../support/documentJourney';
+import { choose, customMargins, openLayout } from '../../support/layoutTab';
 import { pdfLines } from '../../support/pdf';
 
 const t = String.raw;
@@ -23,14 +24,10 @@ Nextmark\par
 test.use({ viewport: { width: 1800, height: 900 } });
 test.beforeEach(async ({ page, context, baseURL }) => {
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await source(page).fill(original);
   await expect(editor(page)).toContainText('Bottommark');
 });
-
-async function openLayout(page) {
-  await page.getByText('Page layout', { exact: true }).click();
-}
 
 test('ruler drag previews during the gesture, groups undo, and follows keyboard and source edits at zoom', async ({ page }, info) => {
   await page.getByRole('tab', { name: 'View', exact: true }).click();
@@ -68,7 +65,7 @@ test('ruler drag previews during the gesture, groups undo, and follows keyboard 
   await page.keyboard.press('ArrowLeft');
   await expect(right).toHaveValue('1.05');
   await expect(right).toBeFocused();
-  await expect(page.getByLabel('Right margin (in)', { exact: true })).toHaveValue('1.05');
+  await expect(source(page)).toHaveValue(/right=1.05in/);
   const beforeSource = await source(page).inputValue();
   await source(page).fill(beforeSource.replace('right=1.05in', 'right=25.4mm'));
   await expect(right).toHaveValue('1');
@@ -77,7 +74,7 @@ test('ruler drag previews during the gesture, groups undo, and follows keyboard 
   const custom = original.replace('margin=1in', 'inner=1in,outer=2in,bindingoffset=1cm');
   await source(page).fill(custom);
   await expect(ruler).toHaveCount(0);
-  await expect(page.getByText('Edit this custom page layout in Source.')).toBeVisible();
+  await expect(page.getByText('This document sets its layout with custom LaTeX. Edit it in Source.')).toBeVisible();
   await expect(source(page)).toHaveValue(custom);
 });
 
@@ -89,9 +86,10 @@ test('editing the visual body and page layout preserves their order in undo and 
   const formatted = await source(page).inputValue();
   expect(formatted).toContain('\\textbf{Alpha}');
   await openLayout(page);
-  await page.getByRole('combobox', { name: 'Line spacing' }).selectOption('2');
+  await choose(page, 'Line spacing', '2.0');
   const double = await source(page).inputValue();
   await selectText(page, 'Beta');
+  await page.getByRole('tab', { name: 'Home', exact: true }).click();
   await page.getByRole('button', { name: 'Italic', exact: true }).click();
   const final = await source(page).inputValue();
   expect(final).toContain('\\textit{Beta}');
@@ -120,8 +118,8 @@ test('changing layout preserves source selections and the line endings of an ope
     input.focus();
     input.setSelectionRange(start, start + 10, 'backward');
   });
-  await page.getByRole('spinbutton', { name: 'Left margin (in)' }).fill('1.5');
-  await page.getByRole('combobox', { name: 'Line spacing' }).selectOption('2');
+  await customMargins(page, { Left: '1.5' });
+  await choose(page, 'Line spacing', '2.0');
   expect(await source(page).evaluate(input => [input.value.slice(input.selectionStart, input.selectionEnd), input.selectionDirection])).toEqual(['Bottommark', 'backward']);
   await page.getByRole('button', { name: 'File menu' }).click();
   const download = page.waitForEvent('download');
@@ -151,15 +149,14 @@ test('all four visual margins and line spacing move the corresponding text in a 
   test.setTimeout(180000);
   const initial = await exportLines(page, info, 'baseline');
   await openLayout(page);
-  for (const [side, value] of [['Left', '1.5'], ['Right', '1.25'], ['Top', '0.5'], ['Bottom', '1.75']]) {
-    await page.getByLabel(side + ' margin (in)', { exact: true }).fill(value);
-  }
-  await page.getByRole('combobox', { name: 'Line spacing' }).selectOption('1.5');
+  await customMargins(page, { Left: '1.5', Right: '1.25', Top: '0.5', Bottom: '1.75' });
+  await choose(page, 'Line spacing', '1.5');
   await expect(editor(page)).toHaveCSS('padding-top', '48px');
   await expect(editor(page)).toHaveCSS('padding-bottom', '168px');
+  await page.getByRole('slider', { name: 'Bottom margin ruler' }).focus();
   expect(await editor(page).evaluate(root => getComputedStyle(root, '::before').bottom)).toBe('168px');
   const saved = await source(page).inputValue();
-  expect(saved.replace(/\\geometry\{[^}]+\}\n\\linespread\{1\.5\}\n/, '')).toBe(original);
+  expect(saved.replace(/(?<=margin=1in)(?:,\w+=[\d.]+in)+/, '').replace('\\linespread{1.5}\n', '')).toBe(original);
   await writeFile(info.outputPath('layout.tex'), saved);
   await page.getByRole('button', { name: 'Source', exact: true }).click();
   await page.getByRole('button', { name: 'Split', exact: true }).click();

@@ -1,6 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
-import { createPortal } from 'react-dom';
 import {
   Undo,
   Redo,
@@ -31,6 +30,7 @@ import {
 } from 'lucide-react';
 import { MATH_GROUPS } from '../../constants/math';
 import { shortcutKeys, usesCommandKey } from '../../lib/visualShortcuts';
+import Menu from './Menu';
 
 function Tooltip({ children }) {
   return (
@@ -43,7 +43,7 @@ function Tooltip({ children }) {
   );
 }
 
-function IconButton({ icon: Icon, onClick, active, title, shortcut, className = '' }) {
+function IconButton({ icon: Icon, onClick, active, title, shortcut, unavailable, className = '' }) {
   const keys = shortcutKeys[shortcut];
   const apple = keys && usesCommandKey();
   const alternateRedo = shortcut === 'redo' && !apple;
@@ -56,8 +56,9 @@ function IconButton({ icon: Icon, onClick, active, title, shortcut, className = 
       title={hint}
       aria-label={title}
       aria-pressed={active}
+      aria-disabled={unavailable || undefined}
       aria-keyshortcuts={shortcuts}
-      className={`relative group rounded p-1.5 text-slate-700 hover:bg-slate-100 transition-colors ${
+      className={`relative group rounded p-1.5 text-slate-700 hover:bg-slate-100 transition-colors aria-disabled:opacity-40 ${
         active ? 'bg-slate-200 text-blue-800' : ''
       } ${className}`}
     >
@@ -91,93 +92,6 @@ function Group({ title, children }) {
       aria-label={title}
     >
       <div className="flex flex-nowrap items-center gap-1">{children}</div>
-    </div>
-  );
-}
-
-function Menu({ label, items, onChoose, ariaLabel }) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef(null);
-  const menuRef = useRef(null);
-  const buttonRef = useRef(null);
-  const [menuPos, setMenuPos] = useState(null);
-
-  useEffect(() => {
-    const onPointerDown = (e) => {
-      const rootEl = rootRef.current;
-      const menuEl = menuRef.current;
-      if (rootEl && rootEl.contains(e.target)) return;
-      if (menuEl && menuEl.contains(e.target)) return;
-      setOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-
-    const update = () => {
-      const btn = buttonRef.current;
-      if (!btn) return;
-      const rect = btn.getBoundingClientRect();
-      const minW = 176;
-      const viewportW = window.innerWidth || 0;
-      const left = Math.max(8, Math.min(rect.left, Math.max(8, viewportW - minW - 8)));
-      const top = rect.bottom + 6;
-      setMenuPos({ left, top, minWidth: Math.max(minW, Math.round(rect.width)) });
-    };
-
-    update();
-    window.addEventListener('resize', update);
-    document.addEventListener('scroll', update, true);
-    return () => {
-      window.removeEventListener('resize', update);
-      document.removeEventListener('scroll', update, true);
-    };
-  }, [open]);
-
-  return (
-    <div ref={rootRef} className="relative">
-      <button
-        ref={buttonRef}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => setOpen((v) => !v)}
-        aria-label={ariaLabel || label}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
-      >
-        {label} <ChevronDown size={14} />
-      </button>
-      {open &&
-        menuPos &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            style={{ position: 'fixed', left: menuPos.left, top: menuPos.top, minWidth: menuPos.minWidth }}
-            className="z-[100] overflow-hidden rounded-md border border-slate-200 bg-white shadow-lg"
-          >
-            {items.map((it) => (
-              <button
-                key={it.key}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  onChoose?.(it);
-                  setOpen(false);
-                }}
-                role="menuitem"
-                className="w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50"
-              >
-                <div className="font-medium">{it.label}</div>
-                {it.hint && <div className="text-[11px] text-slate-500">{it.hint}</div>}
-              </button>
-            ))}
-          </div>,
-          document.body
-        )}
     </div>
   );
 }
@@ -264,6 +178,10 @@ export default function RibbonToolbar({
   actions,
   onInsertMathSymbol,
   onFocusMathInput,
+  layoutPanel,
+  historyEnds,
+  showRuler = false,
+  onShowRulerChange,
 }) {
   const TAB_KEY = 'texure.ribbon.activeTab';
   const COLLAPSE_KEY = 'texure.ribbon.collapsed';
@@ -280,7 +198,7 @@ export default function RibbonToolbar({
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const saved = localStorage.getItem(TAB_KEY);
-      return ['home', 'insert', 'view'].includes(saved) ? saved : 'home';
+      return ['home', 'insert', 'layout', 'view'].includes(saved) ? saved : 'home';
     } catch {
       return 'home';
     }
@@ -362,7 +280,8 @@ export default function RibbonToolbar({
 
   // Equation mode can close before the effect restores the previous tab. Keep
   // its panel visible during that transition instead of rendering an empty bar.
-  const shownTab = !isMathActive && activeTab === 'equation' ? lastNonContextTabRef.current || 'home' : activeTab;
+  const wantedTab = !isMathActive && activeTab === 'equation' ? lastNonContextTabRef.current || 'home' : activeTab;
+  const shownTab = wantedTab === 'layout' && !layoutPanel ? 'home' : wantedTab;
   const canZoom = typeof zoom === 'number' && typeof onZoomChange === 'function';
   const hasParagraphAlign = ff.showAlignLeft || ff.showAlignCenter || ff.showAlignRight || ff.showAlignJustify;
   const hasLists = ff.showUnorderedList || ff.showOrderedList;
@@ -371,11 +290,11 @@ export default function RibbonToolbar({
   const hasHeadings = ff.showTitle || ff.showHeading1 || ff.showHeading2 || ff.showHeading3 || ff.showHeading4;
   const hasInsertEquations = ff.showInlineMath || ff.showDisplayMath;
   const hasInsertCode = ff.showInlineCode || ff.showCodeBlock;
-  const hasInsertLayout = ff.showHSpace || ff.showVSpace || ff.showNewPage;
   const hasMedia = ff.showLink || ff.showImage;
   const tabs = [
     { key: 'home', label: 'Home' },
     { key: 'insert', label: 'Insert' },
+    ...(layoutPanel ? [{ key: 'layout', label: 'Layout' }] : []),
     { key: 'view', label: 'View' },
     ...(isMathActive ? [{ key: 'equation', label: 'Equation' }] : []),
   ];
@@ -417,8 +336,8 @@ export default function RibbonToolbar({
     <div className="w-full border-b border-slate-200 bg-slate-50">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-2 py-1.5">
         <div className="flex items-center gap-1">
-          {ff.showUndo && <IconButton icon={Undo} onClick={() => actions.execCmd('undo')} title="Undo" shortcut="undo" />}
-          {ff.showRedo && <IconButton icon={Redo} onClick={() => actions.execCmd('redo')} title="Redo" shortcut="redo" />}
+          {ff.showUndo && <IconButton icon={Undo} onClick={() => actions.execCmd('undo')} title="Undo" shortcut="undo" unavailable={historyEnds?.undo === false} />}
+          {ff.showRedo && <IconButton icon={Redo} onClick={() => actions.execCmd('redo')} title="Redo" shortcut="redo" unavailable={historyEnds?.redo === false} />}
         </div>
 
         <div role="tablist" aria-label="Ribbon Tabs" className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
@@ -655,41 +574,17 @@ export default function RibbonToolbar({
                 </Group>
               )}
 
-              {hasInsertLayout && (
-                <Group title="Layout">
-                  {ff.showHSpace && (
-                    <button
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => actions.insertHSpace?.()}
-                      className="rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
-                      title="Horizontal Space (\\hspace{...})"
-                      aria-label="Horizontal Space (\\hspace{...})"
-                    >
-                      Horizontal Space
-                    </button>
-                  )}
-                  {ff.showVSpace && (
-                    <button
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => actions.insertVSpace?.()}
-                      className="rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
-                      title="Vertical Space (\\vspace{...})"
-                      aria-label="Vertical Space (\\vspace{...})"
-                    >
-                      Vertical Space
-                    </button>
-                  )}
-                  {ff.showNewPage && (
-                    <button
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => actions.insertNewPage?.()}
-                      className="rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
-                      title="Page Break (\\newpage)"
-                      aria-label="Page Break (\\newpage)"
-                    >
-                      Page Break
-                    </button>
-                  )}
+              {ff.showNewPage && (
+                <Group title="Pages">
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => actions.insertNewPage?.()}
+                    className="rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
+                    title="Page Break (\newpage)"
+                    aria-label="Page Break (\newpage)"
+                  >
+                    Page Break
+                  </button>
                 </Group>
               )}
 
@@ -699,6 +594,12 @@ export default function RibbonToolbar({
                   {ff.showImage && <IconButton icon={ImageIcon} onClick={actions.insertImage} title="Image" />}
                 </Group>
               )}
+            </div>
+          )}
+
+          {shownTab === 'layout' && (
+            <div role="tabpanel" id="texure-ribbon-panel-layout" aria-labelledby="texure-ribbon-tab-layout">
+              {layoutPanel}
             </div>
           )}
 
@@ -738,6 +639,15 @@ export default function RibbonToolbar({
                   <div className="text-xs text-slate-500">Zoom unavailable</div>
                 )}
               </Group>
+              {onShowRulerChange && (
+                <Group title="Show">
+                  <label onMouseDown={(e) => e.preventDefault()}
+                    className="flex cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
+                    <input type="checkbox" className="accent-blue-700" checked={showRuler} onChange={(e) => onShowRulerChange(e.target.checked)} />
+                    Ruler
+                  </label>
+                </Group>
+              )}
             </div>
           )}
 

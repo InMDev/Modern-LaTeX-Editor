@@ -40,7 +40,7 @@ async function expectSingleDocument(page, text) {
 const blockedRequests = new WeakMap();
 test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
   blockedRequests.set(page, await blockExternalRequests(page, context, baseURL));
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page).toHaveTitle('Modern LaTex');
   await expect(button(page, 'File menu')).toBeVisible();
   await expect(button(page, 'Split')).toBeVisible();
@@ -137,13 +137,22 @@ const layout = (text) => text.replace(/\n\s*\n/g, '\n');
 const undo = (page) => page.keyboard.press(`${mod}+z`);
 const redo = (page) => page.keyboard.press(`${mod}+Shift+z`);
 
+// Filling the source is an edit too. Taking it back shows the starter document, where the history begins.
+async function expectStart(page) {
+  await undo(page);
+  await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
+  await undo(page);
+  await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
+  await expect(button(page, 'Undo')).toHaveAttribute('aria-disabled', 'true');
+}
+
 async function expectIndent(page, text, px) {
   await expect.poll(() => marginOf(page, text)).toBe(px ? `${px}px` : '');
   if (px) await expect(source(page)).toHaveValue(/\\leftskip/);
   else await expect(source(page)).not.toHaveValue(/\\leftskip/);
 }
 
-test('visual: Tab then Undo removes the indent without touching the source history', async ({ page }) => {
+test('visual: Tab then Undo removes the indent, and Undo stops at the start of the file', async ({ page }) => {
   await seedProse(page);
   await caretIn(page, 'Indent sample', 3);
   await page.keyboard.press('Tab');
@@ -156,11 +165,13 @@ test('visual: Tab then Undo removes the indent without touching the source histo
   await redo(page);
   await expectIndent(page, 'Indent sample', 24);
   await undo(page);
-  await undo(page);
-  await undo(page);
   await expectIndent(page, 'Indent sample', 0);
   await expectSingleDocument(page, 'Second paragraph');
-  await expect(source(page)).not.toHaveValue(/Rich Text and Math Demo/);
+  await expectStart(page);
+  await redo(page);
+  await redo(page);
+  await expectIndent(page, 'Indent sample', 24);
+  await expect(button(page, 'Redo')).toHaveAttribute('aria-disabled', 'true');
 });
 
 test('visual: type, Tab, then Undo twice reverts indent then typing in order', async ({ page }) => {
@@ -175,10 +186,8 @@ test('visual: type, Tab, then Undo twice reverts indent then typing in order', a
   await undo(page);
   await expect(source(page)).toHaveValue(/\nIndent sample\n/);
   await expect(editor(page)).not.toContainText('XY');
-  await undo(page);
-  await expectSingleDocument(page, 'Indent sample');
-  await redo(page);
-  await redo(page);
+  await expectStart(page);
+  for (let i = 0; i < 3; i += 1) await redo(page);
   await expectIndent(page, 'IndentXY sample', 24);
 });
 
@@ -239,95 +248,108 @@ for (const [name, check] of [
     await expect(source(page)).toHaveValue(after);
     await button(page, 'Undo').click();
     await button(page, 'Undo').click();
+    await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
+    await button(page, 'Redo').click();
     await expect.poll(async () => layout(await source(page).inputValue())).toBe(before);
     await expect(source(page)).toHaveValue(/\nIndent sample\n\nSecond paragraph\n/);
     await expectSingleDocument(page, 'Second paragraph');
   });
 }
 
-test('source: own Undo/Redo works after a visual edit and stops at the visual sync', async ({ page }) => {
+test('source: Undo takes back typing in groups, then the visual edit before it, and stays in Source', async ({ page }) => {
   await seedProse(page);
+  const original = await source(page).inputValue();
   await caretIn(page, 'Indent sample', 3);
   await page.keyboard.press('Tab');
   await expectIndent(page, 'Indent sample', 24);
-  const synced = await source(page).inputValue();
+  const indented = await source(page).inputValue();
   await source(page).click();
   await source(page).press(`${mod}+ArrowDown`);
   await page.keyboard.type('%A');
   await page.keyboard.press('Enter');
   await page.keyboard.type('%B');
-  await expect(source(page)).toHaveValue(`${synced}%A\n%B`);
-  await undo(page);
-  await expect(source(page)).not.toHaveValue(/%B/);
-  // Chrome decides how typing is grouped; extra presses must stop at the sync.
-  for (let i = 0; i < 8; i += 1) await undo(page);
-  await expect(source(page)).toHaveValue(synced);
-  await expect(source(page)).toBeFocused();
-  await expect(editor(page)).toContainText('Indent sample');
-  // Chrome records each typed character in a textarea as its own undo step.
-  await redo(page);
-  await expect(source(page)).toHaveValue(`${synced}%`);
-  for (let i = 0; i < 8; i += 1) await redo(page);
-  await expect(source(page)).toHaveValue(`${synced}%A\n%B`);
-  await expect(editor(page)).toContainText('Indent sample');
+  await expect(source(page)).toHaveValue(`${indented}%A\n%B`);
+  const steps = [`${indented}%A\n`, `${indented}%A`, indented, original];
+  for (const expected of steps) {
+    await undo(page);
+    await expect(source(page)).toHaveValue(expected);
+    await expect(source(page)).toBeFocused();
+  }
+  await expectIndent(page, 'Indent sample', 0);
+  for (const expected of [...steps.slice(0, -1).reverse(), `${indented}%A\n%B`]) {
+    await redo(page);
+    await expect(source(page)).toHaveValue(expected);
+  }
+  await expectIndent(page, 'Indent sample', 24);
 });
 
-test('source: Undo with only visual history on the stack leaves both panes alone', async ({ page }) => {
+test('source: Undo of a visual edit puts the caret where the source changed', async ({ page }) => {
   await seedProse(page);
+  const original = await source(page).inputValue();
   await caretIn(page, 'Indent sample', 6);
   await page.keyboard.type('XY');
   await expect(source(page)).toHaveValue(/IndentXY sample/);
-  const synced = await source(page).inputValue();
-  await source(page).click();
-  await undo(page);
-  await undo(page);
-  await expect(source(page)).toHaveValue(synced);
-  await expect(editor(page)).toContainText('IndentXY sample');
-  await redo(page);
-  await expect(source(page)).toHaveValue(synced);
-});
-
-test('visual: a source edit clears visual history so Undo cannot revert the source', async ({ page }) => {
-  await seedProse(page);
-  await caretIn(page, 'Indent sample', 3);
-  await page.keyboard.press('Tab');
-  await expectIndent(page, 'Indent sample', 24);
   await source(page).click();
   await source(page).press(`${mod}+ArrowDown`);
-  await page.keyboard.type('%Z');
-  const edited = await source(page).inputValue();
-  await caretIn(page, 'Indent sample', 3);
   await undo(page);
-  await undo(page);
-  await expect(source(page)).toHaveValue(edited);
-  await expectIndent(page, 'Indent sample', 24);
+  await expect.poll(async () => layout(await source(page).inputValue())).toBe(layout(original));
+  await expect(editor(page)).not.toContainText('XY');
+  await expect(source(page)).toBeFocused();
+  expect(await source(page).evaluate((el) => el.value.slice(0, el.selectionStart))).toMatch(/Indent$/);
+  await redo(page);
+  await expect(editor(page)).toContainText('IndentXY sample');
 });
 
-test('views: Split to Visual keeps history, a Source-only round trip rebuilds and clears it', async ({ page }) => {
+test('visual: Undo takes back a source edit first, shows it, and then goes on to the visual edits', async ({ page }) => {
   await seedProse(page);
+  const original = await source(page).inputValue();
   await caretIn(page, 'Indent sample', 3);
   await page.keyboard.press('Tab');
   await expectIndent(page, 'Indent sample', 24);
+  const indented = await source(page).inputValue();
+  await source(page).evaluate((el) => { el.focus(); const at = el.value.indexOf('Second') + 6; el.setSelectionRange(at, at); });
+  await page.keyboard.type(' typed');
+  await expect(editor(page)).toContainText('Second typed paragraph');
+  await caretIn(page, 'Indent sample', 3);
+  await undo(page);
+  await expect(source(page)).toHaveValue(indented);
+  await expect(editor(page)).toContainText('Second paragraph');
+  await expect(editor(page)).toBeFocused();
+  expect(await editor(page).evaluate(() => getSelection().focusNode.parentElement.closest('p')?.textContent ?? getSelection().focusNode.textContent)).toBe('Second paragraph');
+  await undo(page);
+  await expect(source(page)).toHaveValue(original);
+  await expectIndent(page, 'Indent sample', 0);
+});
+
+test('views: one history goes along through Split, Visual and Source', async ({ page }) => {
+  await seedProse(page);
+  const original = await source(page).inputValue();
+  await caretIn(page, 'Indent sample', 3);
+  await page.keyboard.press('Tab');
+  await expectIndent(page, 'Indent sample', 24);
+  const indented = await source(page).inputValue();
   await button(page, 'Visual').click();
   await caretIn(page, 'Indent sample', 3);
   await undo(page);
   await expect.poll(() => marginOf(page, 'Indent sample')).toBe('');
   await redo(page);
   await expect.poll(() => marginOf(page, 'Indent sample')).toBe('24px');
-  await button(page, 'Split').click();
-  await expectIndent(page, 'Indent sample', 24);
   await button(page, 'Source').click();
   await expect(editor(page)).toHaveCount(0);
+  // The focus is still on the view button, and the key works for the open file.
+  await undo(page);
+  await expect(source(page)).toHaveValue(original);
+  await redo(page);
+  await expect(source(page)).toHaveValue(indented);
   await button(page, 'Split').click();
-  await expect(editor(page)).toBeVisible();
-  const value = await source(page).inputValue();
+  await expectIndent(page, 'Indent sample', 24);
   await caretIn(page, 'Indent sample', 3);
   await undo(page);
-  await expect(source(page)).toHaveValue(value);
-  await expectIndent(page, 'Indent sample', 24);
+  await expect(source(page)).toHaveValue(original);
+  await expectIndent(page, 'Indent sample', 0);
 });
 
-test('code block: Undo after Tab inside code restores code only, not prose or source history', async ({ page }) => {
+test('code block: Undo after Tab inside code restores the code first, then the prose', async ({ page }) => {
   await seedCode(page, 'a\nb');
   await caretIn(page, 'Code sample', 4);
   await page.keyboard.type('!');
@@ -340,9 +362,9 @@ test('code block: Undo after Tab inside code restores code only, not prose or so
   await expect(source(page)).toHaveValue(/Code! sample/);
   await undo(page);
   await expect(source(page)).toHaveValue(/Code sample/);
-  await undo(page);
   await expectSingleDocument(page, 'Code sample');
   await expectCode(page, 'a\nb');
+  await expectStart(page);
 });
 
 test('code block: quick typing inside code is one history step', async ({ page }) => {
@@ -549,7 +571,7 @@ for (const cached of [true, false]) {
     if (!cached) {
       await source(page).fill(doc('Alpha para\n\nBeta para'));
       await expect(page.getByText('Autosaved on this browser')).toBeVisible();
-      await page.goto(baseURL);
+      await page.goto(new URL('?mode=document', baseURL).href);
     }
     await source(page).fill(body);
     await expectImage(page, '50%', 'rotate(30deg)', true);
@@ -583,7 +605,7 @@ test('images: a slowly resolved local image does not clear Redo', async ({ page,
   const id = await editor(page).locator('img').getAttribute('data-texure-image-id');
   await source(page).fill(doc('Alpha para\n\nBeta para'));
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(source(page)).toBeVisible();
   await page.evaluate(() => {
     window.__texureIdbGate = new Promise((resolve) => { window.__texureIdbRelease = resolve; });

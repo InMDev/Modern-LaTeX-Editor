@@ -4,7 +4,7 @@ import { blockExternalRequests } from '../../support/documentJourney.js';
 
 test('exports a keyboard-navigable standalone document that opens offline', async ({ page, context, browser, baseURL }, testInfo) => {
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const source = page.getByRole('textbox', { name: 'LaTeX source' });
   await source.fill('\\section{Results}\nValue $\\frac{1}{2}$.\n\n\\begin{lstlisting}\nprint("<result>")\n\\end{lstlisting}\n\n\\subsection{Notes}\nEnd.');
   await page.getByRole('button', { name: 'File menu' }).click();

@@ -30,7 +30,7 @@ const canvas = page => dialog(page).getByRole('group', { name: 'Diagram canvas' 
 test.use({ viewport: { width: 1840, height: 920 } });
 test.beforeEach(async ({ page, context, baseURL }) => {
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await source(page).fill(initial);
 });
 

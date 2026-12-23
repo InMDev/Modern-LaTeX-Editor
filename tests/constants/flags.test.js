@@ -34,8 +34,6 @@ describe('constants/flags', () => {
       'showCodeBlock',
       'showInlineMath',
       'showDisplayMath',
-      'showHSpace',
-      'showVSpace',
       'showNewPage',
       'showUnorderedList',
       'showOrderedList',

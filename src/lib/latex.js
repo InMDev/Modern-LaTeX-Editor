@@ -6,6 +6,8 @@ import { tikzDescription, tikzSvg } from './tikzDrawing';
 import { escapeLatex } from './latexText';
 import { parseSpreadsheet, spreadsheetHtml, spreadsheetLatex } from './spreadsheet';
 import { codeSpanAt, customLatexRanges, findCodeSpans, findScopedGroupEnd, footnoteEnd, footnoteHead, isColumnCount, mapCustomLatex } from './customLatex';
+import { isSafeHref, isSafeImgSrc } from './sanitize';
+import { cssLengthToTex, paragraphCss, paragraphTexLengths, writeParagraphGroup } from './paragraphFormat';
 import { CODE_ENVIRONMENT_RE, CODE_LANGUAGES, listingOptions, normalizeCodeLanguage, parseListing } from './codeBlock';
 
 // Env flags (evaluated at module load)
@@ -170,16 +172,27 @@ const enclosingAlignEnv = (s, at, spans) => {
   return open.at(-1) || null;
 };
 // An unbalanced group is left as literal text rather than guessing where it ends.
-const replaceLeftskipGroups = (input, render) => {
+// `opened(id)` gives the group that the source scanner found at a placeholder.
+const replaceParagraphGroups = (input, opened, render) => {
   const s = String(input || '');
-  if (!s.includes('\\leftskip')) return s;
+  if (!/\\leftskip|__PROTECTED_BLOCK_/.test(s)) return s;
   const spans = findCodeSpans(s);
   // Local regex: render() recurses into this function.
-  const head = /\{\\(?:leftskip\s*=|advance\\leftskip\s+by)\s*([^}]+?)\\relax/g;
+  const head = /\{\\(leftskip\s*=|advance\\leftskip\s+by)\s*([^}]+?)\\relax|__PROTECTED_BLOCK_(\d+)__/g;
   let out = '';
   let last = 0;
   let m;
   while ((m = head.exec(s))) {
+    if (m[3]) {
+      const found = opened(m[3]);
+      const close = found ? s.indexOf(found.close, head.lastIndex) : -1;
+      if (close < 0) continue;
+      const end = close + found.close.length;
+      out += s.slice(last, m.index) + render(found.group, s.slice(head.lastIndex, close), s.slice(m.index, end), enclosingAlignEnv(s, m.index, spans));
+      last = end;
+      head.lastIndex = last;
+      continue;
+    }
     const inCode = codeSpanAt(spans, m.index);
     if (inCode) { head.lastIndex = inCode[1]; continue; }
     // An odd run of backslashes escapes the brace (`\{`); an even run is line breaks before a real group.
@@ -191,7 +204,8 @@ const replaceLeftskipGroups = (input, render) => {
     const body = s.slice(head.lastIndex, end);
     const par = body.match(/\\par\s*$/);
     if (!par) continue;
-    out += s.slice(last, m.index) + render(m[1], body.slice(0, par.index), s.slice(m.index, end + 1), enclosingAlignEnv(s, m.index, spans));
+    const group = { lengths: { left: m[2] }, relative: { left: m[1].startsWith('advance') } };
+    out += s.slice(last, m.index) + render(group, body.slice(0, par.index), s.slice(m.index, end + 1), enclosingAlignEnv(s, m.index, spans));
     last = end + 1;
     head.lastIndex = last;
   }
@@ -308,11 +322,10 @@ const splitListItems = (inner) => {
 
 const PLAIN_TEXTTT_RE = /^(?:[^\\{}]|\\[{}$&#%_]|\\(?:textbackslash|textasciicircum|textasciitilde)\{\})*$/;
 
-// Nesting depth and total absolute indent (px, or null when font-relative) across the recursive body conversions.
-let leftskipDepth = 0;
-let leftskipTotal = { unit: null, value: 0 };
-// Inside center or flushright, \leftskip holds the alignment glue, which an absolute `\leftskip=` replaces.
-let leftskipInGlueAlign = false;
+// Total absolute indents (px, or null when font-relative) and alignment environment across the recursive body conversions.
+let enclosing = { left: { unit: null, value: 0 }, right: { unit: null, value: 0 }, env: null };
+// Inside these, \leftskip or \rightskip holds the alignment glue, which an absolute assignment replaces.
+const GLUE_ENVS = { left: ['center', 'flushright'], right: ['center', 'flushleft'] };
 // 1pt ≈ 1.333px, as everywhere in the editor.
 const PX_PER_UNIT = { px: 1, pt: 4 / 3, in: 72.27 * (4 / 3), cm: (72.27 / 2.54) * (4 / 3), mm: (72.27 / 25.4) * (4 / 3) };
 // Absolute units share px; em and ex each only combine with themselves.
@@ -334,6 +347,13 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
   const TEXURE_IMAGE_PREFIX = 'texure-image:';
   const TRANSPARENT_GIF =
     'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+
+  const imageHtml = (path, attrs) => {
+    const safe = (text) => text.replace(/"/g, '&quot;');
+    return path.startsWith(TEXURE_IMAGE_PREFIX)
+      ? `<img src="${TRANSPARENT_GIF}" data-texure-image-id="${safe(path.slice(TEXURE_IMAGE_PREFIX.length).trim())}" ${attrs} alt="" style="max-width:100%" />`
+      : `<img src="${safe(path)}" ${isSafeImgSrc(path) ? '' : `data-texure-image-path="${safe(path)}" `}${attrs} style="max-width:100%" />`;
+  };
 
   const renderMath = (math, displayMode) => {
     try {
@@ -366,14 +386,27 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
     return m ? Number(m[1]) : null;
   };
 
+  const customWidget = (source, label) => protect(`<span class="texure-custom-latex" contenteditable="false" data-texure-source="${escapeHtml(JSON.stringify(source))}"><textarea aria-label="${label}" spellcheck="false" rows="${source.split(/\r\n?|\n/).length}">${escapeHtml(source)}</textarea></span>`, false, source);
+
   if (!nested) {
-    content = mapCustomLatex(content, (text) => text.replace(/\r\n?/g, '\n'), (source, block, kind, start) => {
+    const groups = [];
+    content = mapCustomLatex(content, (text) => text.replace(/\r\n?/g, '\n'), (source, block, kind, start, group) => {
+      if (kind === 'paragraph-open') {
+        const token = customWidget(source, 'Custom LaTeX command');
+        groups.push(protectedBlocks[protectedBlocks.length - 1].opened = { group });
+        return token;
+      }
+      if (kind === 'paragraph-close') return groups.pop().close = customWidget(source, 'Custom LaTeX command');
       if (kind === 'tikz') {
         const encoded = escapeHtml(JSON.stringify(source));
         return protect(`<span class="texure-tikz" contenteditable="false" data-texure-source="${encoded}" data-texure-tikz-offset="${start}">${tikzWidgetContent(source, allowTikz)}</span>`, false, source);
       }
       if (kind === 'column-break') return protect('<div class="texure-column-break" contenteditable="false" aria-label="Column break"></div>', true, source);
       if (kind === 'footnote') return protect(buildFootnoteHtml(source), false, source);
+      if (kind === 'comment') {
+        const text = source.trimEnd();
+        return protect(`<span class="texure-custom-latex texure-comment" contenteditable="false" data-texure-source="${escapeHtml(JSON.stringify(source))}"><textarea aria-label="LaTeX comment" spellcheck="false" rows="${text.split(/\r\n?|\n/).length}">${escapeHtml(text)}</textarea></span>`, false, source);
+      }
       if (kind === 'math') {
         const delimiter = source.startsWith('$') && !source.startsWith('$$') ? '$' : source.slice(0, 2);
         const body = source.slice(delimiter.length, -delimiter.length);
@@ -390,10 +423,10 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
         if (rows) return protect(spreadsheetHtml(rows), true, source);
       }
       const label = kind === 'math' ? 'Custom LaTeX equation' : block ? 'Custom LaTeX environment' : 'Custom LaTeX command';
-      const encoded = escapeHtml(JSON.stringify(source));
-      return protect(`<span class="texure-custom-latex" contenteditable="false" data-texure-source="${encoded}"><textarea aria-label="${label}" spellcheck="false" rows="${source.split(/\r\n?|\n/).length}">${escapeHtml(source)}</textarea></span>`, false, source);
+      return customWidget(source, label);
     }, {
       includeMath: Boolean(siunitx),
+      comments: true,
       renderColumns: (inner, count, source) => {
         const body = convertLatexSegments(inner, protectedBlocks, reserved, siunitx, true).map(seg => seg.html).join('');
         return protect(`<div class="texure-columns" style="column-count: ${count}">${body || '<p><br></p>'}</div>`, true, source);
@@ -414,10 +447,10 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
     const num = Number(m[1]);
     if (!Number.isFinite(num)) return null;
     const unit = m[2].toLowerCase();
-    // The editor's sanitizer keeps only relative and pt/px lengths, so absolute units become px (TeX: 72.27pt = 1in).
+    // Inches stay as they are written. The editor's sanitizer does not keep the other absolute units (TeX: 72.27pt = 1in).
     if (PX_PER_UNIT[unit]) {
       const px = num * PX_PER_UNIT[unit];
-      return Math.abs(px) <= MAX_INDENT_PX ? `${fmt(px)}px` : null;
+      return Math.abs(px) <= MAX_INDENT_PX ? (unit === 'in' ? `${fmt(num)}in` : `${fmt(px)}px`) : null;
     }
     return Math.abs(num) <= MAX_INDENT_EM ? `${fmt(num)}${unit}` : null;
   };
@@ -425,51 +458,68 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
   // Images: store local images in the document as `texure-image:<id>` placeholders.
 
   // PROTECT BLOCKS
-  const renderLeftskip = (len, inner, source, env) => {
-    const absolute = /^\{\\leftskip/.test(source);
-    const glueAlign = env ? env === 'center' || env === 'flushright' : leftskipInGlueAlign;
-    const own = toIndentMeasure(len);
-    // TeX sets an absolute `\leftskip=` while CSS margins add up, so a nested one shows its distance from the parent.
-    const base = leftskipTotal;
-    const delta = absolute && leftskipDepth > 0 && base ? addMeasure(own, { unit: base.unit, value: -base.value }) : null;
-    const cssLen = absolute && leftskipDepth > 0
-      ? (delta ? latexLengthToCssLength(`${Math.round(delta.value * 1000) / 1000}${delta.unit || 'px'}`) : null)
-      : latexLengthToCssLength(len);
-    // Kept as exact, non-editable source: a length the editor cannot show (\parindent, glue, \dimexpr), a nested
-    // absolute indent whose distance from its parent mixes units, or an absolute one that cancels centering glue.
-    if (!cssLen || (absolute && glueAlign)) {
-      source = source.replace(/__PROTECTED_BLOCK_(\d+)__/g, (token, id) => protectedBlocks[id]?.source ?? token);
-      const latexCmd = escapeHtml(source);
-      return protectBlock(`<div class="my-2 bg-slate-200/40 border border-dashed border-slate-400 rounded-sm w-full whitespace-pre-wrap font-mono text-xs" contenteditable="false" data-texure-latex="${latexCmd}" title="${latexCmd}">${escapeHtml(source)}</div>`);
+  const renderParagraphGroup = ({ lengths, relative, heading, leavevmode }, inner, source, env) => {
+    const outer = enclosing;
+    const alignEnv = env || outer.env;
+    // Exact, non-editable source for whatever the page cannot show.
+    const keepSource = () => {
+      const tex = source.replace(/__PROTECTED_BLOCK_(\d+)__/g, (token, id) => protectedBlocks[id]?.source ?? token);
+      const latexCmd = escapeHtml(tex);
+      return protectBlock(`<div class="my-2 bg-slate-200/40 border border-dashed border-slate-400 rounded-sm w-full whitespace-pre-wrap font-mono text-xs" contenteditable="false" data-texure-latex="${latexCmd}" title="${latexCmd}">${escapeHtml(tex)}</div>`);
+    };
+    const shown = {};
+    const totals = { env: alignEnv };
+    for (const side of ['left', 'right']) {
+      const base = outer[side];
+      totals[side] = base;
+      const len = lengths[side];
+      if (!len) continue;
+      const own = toIndentMeasure(len);
+      // TeX sets an absolute length while CSS margins add up, so a nested one shows its distance from the parent.
+      const nested = !relative[side] && base?.value !== 0;
+      const delta = nested && base ? addMeasure(own, { unit: base.unit, value: -base.value }) : null;
+      const cssLen = nested
+        ? (delta ? latexLengthToCssLength(`${Math.round(delta.value * 1000) / 1000}${delta.unit || 'px'}`) : null)
+        : latexLengthToCssLength(len);
+      // A length the editor cannot show (\parindent, glue, \dimexpr), a nested absolute indent whose distance from
+      // its parent mixes units, or an absolute one that cancels the alignment glue.
+      if (!cssLen || (!relative[side] && GLUE_ENVS[side].includes(alignEnv))) return keepSource();
+      shown[side] = cssLen;
+      totals[side] = relative[side] ? addMeasure(base, own) : own;
     }
-    const css = cssLen ? `margin-left: ${escapeHtml(cssLen)}` : '';
-    const style = css ? ` style="${css}"` : '';
-    leftskipDepth += 1;
-    leftskipTotal = absolute ? own : addMeasure(base, own);
-    const outerGlueAlign = leftskipInGlueAlign;
-    leftskipInGlueAlign = glueAlign;
+    for (const field of ['firstLine', 'before', 'after']) {
+      if (!lengths[field]) continue;
+      if (!latexLengthToCssLength(lengths[field])) return keepSource();
+      shown[field] = lengths[field];
+    }
+    enclosing = totals;
     let segments;
     try {
       segments = convertLatexSegments(inner, protectedBlocks, reserved, siunitx, true);
     } finally {
-      leftskipDepth -= 1;
-      leftskipTotal = base;
-      leftskipInGlueAlign = outerGlueAlign;
+      enclosing = outer;
     }
-    const indent = (body, tag = 'div') => {
-      const token = protectBlock(`<${tag}${style}>${body}</${tag}>`);
-      if (cssLen) protectedBlocks[protectedBlocks.length - 1].indent = { margin: escapeHtml(cssLen), body };
+    const css = escapeHtml(paragraphCss(shown));
+    const only = segments.length === 1 ? segments[0].kind : '';
+    const isHeading = /^h[1-4]$/.test(only);
+    if (heading && (!isHeading || leavevmode !== (only === 'h4'))) return keepSource();
+    // TeX repeats \parskip for every paragraph in the group.
+    if (!heading && (lengths.firstLine || lengths.before) && only !== 'run') return keepSource();
+    const block = (body, tag = 'div') => {
+      const token = protectBlock(`<${tag} style="${css}">${body}</${tag}>`);
+      protectedBlocks[protectedBlocks.length - 1].paragraph = { css, body };
       return token;
     };
-    // An indented paragraph stays a <p> so it keeps the editor's paragraph styling (justification) after a rebuild.
-    if (segments.length === 1 && segments[0].kind === 'run') return indent(segments[0].inner, css ? 'p' : 'div');
-    // A single indented heading/quote/paragraph carries the margin itself so Tab edits the same element.
-    if (css && segments.length === 1 && /^(?:p|h[1-4]|blockquote)$/.test(segments[0].kind)) {
+    // A formatted paragraph stays a <p> so it keeps the editor's paragraph styling (justification) after a rebuild.
+    if (only === 'run') return block(segments[0].inner, 'p');
+    // A single heading, quote or paragraph carries the style itself so Tab edits the same element.
+    const legacy = heading === undefined;
+    if (isHeading ? heading || legacy || relative.left || relative.right : legacy && (only === 'p' || only === 'blockquote')) {
       return protectBlock(addInlineStyle(segments[0].html, css));
     }
-    return indent(segments.map((seg) => seg.html).join(''));
+    return block(segments.map((seg) => seg.html).join(''));
   };
-  content = replaceLeftskipGroups(content, renderLeftskip);
+  content = replaceParagraphGroups(content, (id) => protectedBlocks[id]?.opened, renderParagraphGroup);
   content = content
     .replace(CODE_ENVIRONMENT_RE, (source, environment, body) => {
       let language = 'text';
@@ -509,26 +559,19 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
       return mathWidget(m, false);
     })
     // Manual spacing / pagination
-    .replace(/\\hspace\*?\{([^}]*)\}/g, (_, len) => {
-      const raw = String(len || '').trim();
-      const cssLen = toSafeCssLength(raw);
+    .replace(/\\hspace\*?\{([^{}]*)\}/g, (source, len) => {
+      const cssLen = toSafeCssLength(len.trim());
       const style = cssLen ? ` style="width: ${escapeHtml(cssLen)}"` : '';
-      const title = escapeHtml(`\\hspace{${raw}}`);
-      const latexCmd = escapeHtml(`\\hspace{${raw}}`);
-      return protect(`<span class="inline-block align-baseline bg-slate-200/70 border border-dashed border-slate-400 rounded-sm" contenteditable="false" data-texure-latex="${latexCmd}" title="${title}"${style}>&nbsp;</span>`);
+      const latexCmd = escapeHtml(source);
+      return protect(`<span class="inline-block align-baseline bg-slate-200/70 border border-dashed border-slate-400 rounded-sm" contenteditable="false" data-texure-latex="${latexCmd}" title="${latexCmd}"${style}>&nbsp;</span>`);
     })
-    .replace(/\\vspace\*?\{([^}]*)\}/g, (_, len) => {
-      const raw = String(len || '').trim();
-      const cssLen = toSafeCssLength(raw);
+    .replace(/\\vspace\*?\{([^{}]*)\}/g, (source, len) => {
+      const cssLen = toSafeCssLength(len.trim());
       const style = cssLen ? ` style="height: ${escapeHtml(cssLen)}"` : '';
-      const title = escapeHtml(`\\vspace{${raw}}`);
-      const latexCmd = escapeHtml(`\\vspace{${raw}}`);
-      return protectBlock(`<div class="my-2 bg-slate-200/40 border border-dashed border-slate-400 rounded-sm w-full" contenteditable="false" data-texure-latex="${latexCmd}" title="${title}"${style}></div>`);
+      const latexCmd = escapeHtml(source);
+      return protectBlock(`<div class="my-2 bg-slate-200/40 border border-dashed border-slate-400 rounded-sm w-full" contenteditable="false" data-texure-latex="${latexCmd}" title="${latexCmd}"${style}></div>`);
     })
-    .replace(/\\newpage\b/g, () => {
-      const latexCmd = escapeHtml(`\\newpage`);
-      return protectBlock(`<div class="my-6 border-t border-dashed border-slate-400 text-[10px] text-slate-500 text-center" contenteditable="false" data-texure-latex="${latexCmd}" title="\\newpage">\\newpage</div>`);
-    });
+    .replace(/\\(?:new|clear)page\b/g, (command) => protectBlock(`<div class="my-6 border-t border-dashed border-slate-400 text-[10px] text-slate-500 text-center" contenteditable="false" data-texure-latex="${command}" title="${command}">${command}</div>`));
 
   // Plain \texttt{} is the inline-code widget; texttt wrapping other commands stays a monospace span below.
   content = replaceBraced(content, /\\texttt(?![A-Za-z@])\s*/, (body) => {
@@ -622,8 +665,8 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
     return out.join('');
   };
 
-  // A visual list item stores its indentation as a leftskip block inside the item.
-  // Only an item whose whole body is that block gets the margin, so Shift+Tab reverses the same adjustment.
+  // A visual list item stores its paragraph formatting as a group inside the item.
+  // Only an item whose whole body is that group gets the styles, so Shift+Tab reverses the same adjustment.
   const renderLi = (raw) => {
     const t = raw.trim();
     const lead = t.match(/^__PROTECTED_BLOCK_(\d+)__/);
@@ -637,16 +680,24 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
       styles.push('text-align: ' + ALIGN_BY_ENV.get(env[1]));
       body = env[2].trim();
     }
-    const indent = protectedBlocks[placeholderId(body)]?.indent;
-    if (indent) {
-      styles.push('margin-left: ' + indent.margin);
-      body = protect(indent.body);
+    const paragraph = protectedBlocks[placeholderId(body)]?.paragraph;
+    if (paragraph) {
+      styles.push(paragraph.css);
+      body = protect(paragraph.body);
     }
+    // Space around a formatted paragraph would come back as a line of its own.
+    body = body.replace(/\s*__PROTECTED_BLOCK_(\d+)__\s*/g, (all, id) => (protectedBlocks[id]?.paragraph ? all.trim() : all));
     const style = styles.length ? ' style="' + styles.join('; ') + '"' : '';
     return { check, html: `<li${style}>${check ? `${check} ` : ''}${body}</li>` };
   };
   const renderList = (tag, inner) => {
-    const items = splitListItems(inner).filter((t) => t.trim()).map(renderLi);
+    const parts = splitListItems(inner);
+    // Comments and settings before the first \item must not become a bullet of their own.
+    if (parts.length > 1 && /^(?:\s*__PROTECTED_BLOCK_\d+__)+\s*$/.test(parts[0])) {
+      const [lead, first] = parts;
+      parts.splice(0, 2, first.trimEnd() + ' ' + lead.trim());
+    }
+    const items = parts.filter((t) => t.trim()).map(renderLi);
     const style = tag === 'ul' && items[0]?.check ? ' style="list-style-type: none;"' : '';
     return `<${tag}${style}>${items.map((item) => item.html).join('')}</${tag}>`;
   };
@@ -672,7 +723,8 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
   content = replaceBraced(content, /\\colorbox\[HTML\]\{([0-9a-fA-F]{6})\}/, (body, m) => `<span style="background-color: #${m[1]}">${body}</span>`);
   content = replaceBraced(content, /\\textcolor\{([a-zA-Z]+|#[0-9a-fA-F]{6})\}/, (body, m) => `<span style="color: ${m[1]}">${body}</span>`);
   content = replaceBraced(content, /\\colorbox\{([a-zA-Z]+|#[0-9a-fA-F]{6})\}/, (body, m) => `<span style="background-color: ${m[1]}">${body}</span>`);
-  content = replaceBraced(content, /\\href\{([^{}]*)\}/, (body, m) => `<a href="${m[1]}">${body}</a>`);
+  content = replaceBraced(content, /\\href\{([^{}]*)\}/, (body, m) =>
+    `<a href="${m[1]}"${isSafeHref(m[1]) ? '' : ` data-texure-href="${m[1].replace(/"/g, '&quot;')}"`}>${body}</a>`);
   content = content
     // Roughly match default LaTeX font sizes (article 10pt)
     .replace(/\\tiny\s+([\s\S]*?)(?=\\|\n|$)/g, '<span style="font-size: 5pt">$1</span>')
@@ -687,7 +739,7 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
     .replace(/\\Huge\s+([\s\S]*?)(?=\\|\n|$)/g, '<span style="font-size: 24.88pt">$1</span>')
     .replace(/\\begin\{quote\}([\s\S]*?)\\end\{quote\}/g, (_, inner) => `<blockquote>${inner.trim()}</blockquote>`)
     .replace(/\\begin\{quotation\}([\s\S]*?)\\end\{quotation\}/g, (_, inner) => `<blockquote>${inner.trim()}</blockquote>`)
-    .replace(/\\includegraphics\[((?:[^\]]|\](?!\{))*)\]\{([\s\S]*?)\}/g, (_, optsText, src) => {
+    .replace(/\\includegraphics\s*\[((?:[^\]]|\](?!\s*\{))*)\]\s*\{([\s\S]*?)\}/g, (_, optsText, src) => {
       const opts = String(optsText || '');
       const parsed = (() => {
         const out = {};
@@ -710,32 +762,16 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
 
       const angleDeg = parsed.angle ? Number(parsed.angle) : null;
       const raw = String(src || '').trim();
-      if (raw.startsWith(TEXURE_IMAGE_PREFIX)) {
-        const id = raw.slice(TEXURE_IMAGE_PREFIX.length).trim();
-        const safeId = id.replace(/"/g, '&quot;');
-        const attrs = [
-          `data-texure-image-id="${safeId}"`,
-          widthFrac != null && Number.isFinite(widthFrac) ? `data-texure-img-width="${String(widthFrac)}"` : '',
-          angleDeg != null && Number.isFinite(angleDeg) ? `data-texure-img-angle="${String(angleDeg)}"` : '',
-        ].filter(Boolean).join(' ');
-        return `<img src="${TRANSPARENT_GIF}" ${attrs} alt="" style="max-width:100%" />`;
-      }
-      const safeSrc = raw.replace(/"/g, '&quot;');
-      const attrs = [
+      // The image controls store a fraction of the line width and an angle. Keep any other options as they were written.
+      const controlled = Object.keys(parsed).every((key) => (key === 'width' ? widthFrac != null : key === 'angle' && Number.isFinite(angleDeg)));
+      return imageHtml(raw, controlled ? [
         widthFrac != null && Number.isFinite(widthFrac) ? `data-texure-img-width="${String(widthFrac)}"` : '',
         angleDeg != null && Number.isFinite(angleDeg) ? `data-texure-img-angle="${String(angleDeg)}"` : '',
-      ].filter(Boolean).join(' ');
-      return `<img src="${safeSrc}" ${attrs} style="max-width:100%" />`;
+      ].filter(Boolean).join(' ') : `data-texure-img-options="${opts.replace(/"/g, '&quot;').replace(/\n/g, '&#10;')}"`);
     })
-    .replace(/\\includegraphics\{([\s\S]*?)\}/g, (_, src) => {
+    .replace(/\\includegraphics\s*\{([\s\S]*?)\}/g, (_, src) => {
       const raw = String(src || '').trim();
-      if (raw.startsWith(TEXURE_IMAGE_PREFIX)) {
-        const id = raw.slice(TEXURE_IMAGE_PREFIX.length).trim();
-        const safeId = id.replace(/"/g, '&quot;');
-        return `<img src="${TRANSPARENT_GIF}" data-texure-image-id="${safeId}" data-texure-img-width="1" alt="" style="max-width:100%" />`;
-      }
-      const safeSrc = raw.replace(/"/g, '&quot;');
-      return `<img src="${safeSrc}" data-texure-img-width="1" style="max-width:100%" />`;
+      return imageHtml(raw, raw.startsWith(TEXURE_IMAGE_PREFIX) ? 'data-texure-img-width="1"' : 'data-texure-img-options=""');
     });
   // Innermost lists first, so a nested list is already HTML inside its parent item.
   const innermostList = /\\begin\{(itemize|enumerate)\}((?:(?!\\begin\{(?:itemize|enumerate)\})[\s\S])*?)\\end\{\1\}/g;
@@ -802,6 +838,11 @@ export const splitLatexDocument = (source) => {
   };
 };
 
+export const replaceDocumentBody = (source, body, managePreamble = (preamble) => preamble) => {
+  const { preamble, end } = splitLatexDocument(source);
+  return `${managePreamble(preamble || '\\documentclass{article}\n\\begin{document}')}\n\n${body}\n\n${end || '\\end{document}'}`;
+};
+
 const latexToHtml = (latex, siunitx) => {
   if (!latex) return "";
   const source = String(latex);
@@ -832,25 +873,6 @@ const htmlToLatex = (html) => {
   };
 
   const getStyle = (node, prop) => node.style[prop];
-
-  const cssLengthToLatexLength = (raw) => {
-    const fmt = (num) => {
-      const s = String(Math.round(num * 1000) / 1000);
-      return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s;
-    };
-    const s = String(raw || '').trim().toLowerCase();
-    const m = s.match(/^(-?(?:\d+|\d*\.\d+))\s*(px|pt|em|ex|rem|cm|mm|in)\s*$/i);
-    if (!m) return null;
-    const num = Number(m[1]);
-    if (!Number.isFinite(num) || Math.abs(num) < 1e-9) return null;
-    const unit = m[2].toLowerCase();
-    if (unit === 'px') {
-      const pt = num * 0.75; // 1px ≈ 0.75pt
-      return `${fmt(pt)}pt`;
-    }
-    if (unit === 'rem') return `${fmt(num)}em`;
-    return `${fmt(num)}${unit}`;
-  };
 
   const rgbToHex = (color) => {
     if (!color) return null;
@@ -916,18 +938,46 @@ const htmlToLatex = (html) => {
   let mathNewline = '\n';
   let mathNewlines = 0;
   let literalEdge = '';
+  let commentEnd = '';
   let hasCustom = false;
   // Display math and raw source blocks keep their exact line breaks through the blank-line collapse below.
   const shieldNewlines = (text) => text.replace(/\n/g, () => {
     mathNewlines += 1;
     return mathNewline;
   });
-  const insideIndentOrAlignment = (node) => {
+  const insideIndentOrAlignment = (node, side) => {
     for (let el = node.parentElement; el && el !== tempDiv; el = el.parentElement) {
       if (ENV_BY_ALIGN.has(el.style.textAlign)) return true;
-      if (cssLengthToLatexLength(el.style.marginLeft || el.style.paddingLeft || el.style.textIndent)) return true;
+      if (side === 'left' && cssLengthToTex(el.style.marginLeft || el.style.paddingLeft)) return true;
+      if (side === 'right' && paragraphTexLengths(el).right) return true;
     }
     return false;
+  };
+  const followsHeading = (node) => {
+    const walker = document.createTreeWalker(tempDiv, NodeFilter.SHOW_TEXT);
+    walker.currentNode = node;
+    for (let text; (text = walker.previousNode());) {
+      if (stripZeroWidth(text.data).trim() && !text.parentElement.closest('textarea, [contenteditable="false"]')) return !!text.parentElement.closest('h1, h2, h3, h4');
+    }
+    return false;
+  };
+  const BLOCKS = 'p, div, ul, ol, li, h1, h2, h3, h4, blockquote, pre, table';
+  const isBlockNode = (node) => node.nodeType === 1 && (node.matches(BLOCKS) || !!node.querySelector(BLOCKS));
+  // \textcolor, \colorbox and the font commands cannot hold the \par of a group.
+  const isTextCommand = (el) => !!(el.style.color || el.style.backgroundColor || el.style.fontFamily);
+  // What the group around this element sets, or null. `parts` holds the LaTeX of each child node.
+  const paragraphLengths = (node, parts) => {
+    if (!node.getAttribute('style') || !/^(?:P|DIV|LI|H[1-4]|BLOCKQUOTE)$/.test(node.tagName)) return null;
+    for (let el = node.parentElement; el && el !== tempDiv; el = el.parentElement) if (isTextCommand(el)) return null;
+    const { firstLine, before, ...lengths } = paragraphTexLengths(node);
+    const firstBlock = firstLine || before ? Array.from(node.childNodes).findIndex(isBlockNode) : -1;
+    if (firstBlock < 0) Object.assign(lengths, { firstLine, before });
+    else if (!isTextCommand(node)) {
+      // These belong to the first line only, so text above a list or an equation gets a group of its own.
+      const text = parts.splice(0, firstBlock).join('').trim();
+      parts.unshift(text && `\n\n${writeParagraphGroup(text, 'p', { firstLine, before })}\n\n`);
+    }
+    return Object.values(lengths).some(Boolean) && parts.join('').trim() ? lengths : null;
   };
   const INLINE_FONT_BLOCKERS = 'ul, ol, table, pre, blockquote, h1, h2, h3, h4, .math-block, .texure-codeblock';
   const isBoldWeight = (w) => w === 'bold' || w === 'bolder' || Number(w) >= 600;
@@ -975,6 +1025,7 @@ const htmlToLatex = (html) => {
             if (typeof stored === 'string' && textarea.defaultValue === source) source = stored;
           } catch { /* Pasted markup may not carry an original value. */ }
           hasCustom = true;
+          if (/^\s*%/.test(source)) return literalEdge + shieldNewlines(source.replace(/\n$/, '')) + literalEdge + commentEnd;
           return literalEdge + shieldNewlines(source) + literalEdge;
         }
       }
@@ -986,6 +1037,7 @@ const htmlToLatex = (html) => {
             if (typeof original === 'string' && original.replace(/\r\n?/g, '\n') === texureLatex) texureLatex = original;
           } catch { /* The current note in pasted markup is still usable. */ }
         }
+        if (node.matches('input.texure-footnote') && node.closest('h1, h2, h3, h4') && !texureLatex.startsWith('\\protect')) texureLatex = `\\protect${texureLatex}`;
         const cmd = shieldNewlines(normalizeTexureLatex(texureLatex));
         const tag = node.tagName.toLowerCase();
         if (tag === 'div' || tag === 'p' || tag === 'pre') return `\n${cmd}\n`;
@@ -1037,7 +1089,9 @@ const htmlToLatex = (html) => {
 
       const inlineCode = tagName === 'code' || node.classList.contains('texure-inline-code') || isNotionInlineCodeStyle(node);
       if (inlineCode && !stripZeroWidth(node.textContent).trim()) return '';
-      let childContent = Array.from(node.childNodes, (child) => traverse(child, inCode || inlineCode)).join('');
+      let childContent = Array.from(node.childNodes, (child) => traverse(child, inCode || inlineCode));
+      const lengths = paragraphLengths(node, childContent);
+      childContent = childContent.join('');
       if (
         tagName === 'span' &&
         !stripZeroWidth(node.textContent || '').trim() &&
@@ -1049,10 +1103,7 @@ const htmlToLatex = (html) => {
       const fontSize = getStyle(node, 'fontSize');
       const fontFamily = getStyle(node, 'fontFamily');
       const marginLeft = getStyle(node, 'marginLeft');
-      const marginRight = getStyle(node, 'marginRight');
       const paddingLeft = getStyle(node, 'paddingLeft');
-      const paddingRight = getStyle(node, 'paddingRight');
-      const textIndent = getStyle(node, 'textIndent');
 
       let prefix = ''; let suffix = '';
 
@@ -1089,7 +1140,10 @@ const htmlToLatex = (html) => {
           if (pt != null) {
             const size = formatPt(pt);
             const baseline = formatPt(pt * 1.2);
-            prefix += `{\\fontsize{${size}pt}{${baseline}pt}\\selectfont `;
+            // TeX would skip a space after \selectfont, so it goes before the group.
+            const spaces = childContent.search(/[^ ]|$/);
+            childContent = childContent.slice(spaces);
+            prefix += `${' '.repeat(spaces)}{\\fontsize{${size}pt}{${baseline}pt}\\selectfont `;
             suffix = `}${suffix}`;
           }
         }
@@ -1111,44 +1165,59 @@ const htmlToLatex = (html) => {
         else if (slant === 'normal' && italicContext) childContent = `\\textup{${childContent}}`;
       }
 
-      // An alignment environment resets \leftskip, so an aligned indent must be added inside it.
-      const leftskip = (body, raw = marginLeft) => {
-        const len = cssLengthToLatexLength(raw);
-        if (!len) return body;
-        if (alignEnv && body.startsWith(alignOpen) && body.endsWith(alignClose)) {
-          const inner = body.slice(alignOpen.length, body.length - alignClose.length).replace(/^\n+|\n+$/g, '');
-          return `${alignOpen}{\\advance\\leftskip by ${len}\\relax\n${inner}\n\\par}${alignClose}`;
+      const paragraph = (body, raw = marginLeft) => {
+        const left = cssLengthToTex(raw);
+        // An alignment environment resets \leftskip and \rightskip, so the group of an aligned paragraph goes inside it.
+        const aligned = alignEnv && body.startsWith(alignOpen) && body.endsWith(alignClose);
+        const inner = aligned ? body.slice(alignOpen.length, body.length - alignClose.length) : body;
+        const inList = aligned || insideIndentOrAlignment(node) || !!node.parentElement?.closest('li, blockquote');
+        const startsList = inList && /^h[1-4]$/.test(tagName) && (tagName === 'h4' || followsHeading(node));
+        if (!lengths && !startsList) {
+          if (!left) return body;
+          const text = inner.replace(/^\n+|\n+$/g, '');
+          if (aligned) return `${alignOpen}{\\advance\\leftskip by ${left}\\relax\n${text}\n\\par}${alignClose}`;
+          // CSS margins add up and an alignment environment owns \leftskip, so inside either the indent must be relative.
+          const op = insideIndentOrAlignment(node, 'left') ? `\\advance\\leftskip by ${left}` : `\\leftskip=${left}`;
+          return `\n{${op}\\relax\n${text}\n\\par}\n`;
         }
-        // CSS margins add up and an alignment environment owns \leftskip, so inside either the indent must be relative.
-        const op = insideIndentOrAlignment(node) ? `\\advance\\leftskip by ${len}` : `\\leftskip=${len}`;
-        return `\n{${op}\\relax\n${body}\n\\par}\n`;
+        const relative = {
+          left: aligned || insideIndentOrAlignment(node, 'left'),
+          right: aligned || insideIndentOrAlignment(node, 'right'),
+          inList, startsList,
+        };
+        const group = writeParagraphGroup(inner.trim(), tagName, { ...lengths, left }, relative);
+        return aligned ? alignOpen + group + alignClose : `\n\n${group}\n\n`;
       };
       const hasContent = (n) => !!n && (n.nodeType === 1 ? (n.tagName.toLowerCase() !== 'br' && (!!stripZeroWidth(n.textContent).trim() || !!n.querySelector?.('img, .math-inline') || n.tagName.toLowerCase() === 'img')) : n.nodeType === 3 && !!stripZeroWidth(n.textContent).trim());
-      const siblingsHaveContent = (start, step) => {
-        for (let n = start; n; n = n[step]) if (hasContent(n)) return true;
-        return false;
+      const contentBeside = (step) => {
+        for (let n = node[step]; n; n = n[step]) if (hasContent(n)) return n;
+        return null;
       };
 
+      // A heading has lines of its own.
+      const section = (command) => paragraph(prefix + (prefix.endsWith('\n') ? '' : '\n') + `\\${command}{${childContent}}` + (suffix.startsWith('\n') ? '' : '\n') + suffix);
       switch (tagName) {
-        case 'h1': return leftskip(prefix + `\n\\section{${childContent}}\n` + suffix);
-        case 'h2': return leftskip(prefix + `\n\\subsection{${childContent}}\n` + suffix);
-        case 'h3': return leftskip(prefix + `\n\\subsubsection{${childContent}}\n` + suffix);
-        case 'h4': return leftskip(prefix + `\n\\paragraph{${childContent}}\n` + suffix);
+        case 'h1': return section('section');
+        case 'h2': return section('subsection');
+        case 'h3': return section('subsubsection');
+        case 'h4': return section('paragraph');
         case 'b': case 'strong': return prefix + `\\textbf{${childContent}}` + suffix;
         case 'i': case 'em': return prefix + `\\textit{${childContent}}` + suffix;
         case 'u': return prefix + `\\underline{${childContent}}` + suffix;
         // Backslashes and braces are percent-encoded so the parser can find the argument again;
         // `\%` and `\#` keep the URL intact when \href sits inside another command's argument.
         case 'a': {
-          const url = String(node.getAttribute('href') || '').replace(/[\\{}]/g, encodeURIComponent).replace(/[%#]/g, '\\$&');
+          const url = String(node.getAttribute('href') || node.getAttribute('data-texure-href') || '').replace(/[\\{}]/g, encodeURIComponent).replace(/[%#]/g, '\\$&');
           return prefix + `\\href{${url}}{${childContent}}` + suffix;
         }
         case 'img': {
           const texureId = node.getAttribute('data-texure-image-id');
           const src = node.getAttribute('src') || '';
-          const ref = texureId ? `texure-image:${texureId}` : src;
+          const ref = texureId ? `texure-image:${texureId}` : node.getAttribute('data-texure-image-path') ?? src;
           const widthAttr = node.getAttribute('data-texure-img-width');
           const angleAttr = node.getAttribute('data-texure-img-angle');
+          const written = node.getAttribute('data-texure-img-options');
+          if (written !== null) return prefix + `\\includegraphics${written && `[${written}]`}{${ref}}` + suffix;
           const opts = [];
           const widthFrac = widthAttr != null ? Number(widthAttr) : NaN;
           if (Number.isFinite(widthFrac) && widthFrac > 0) {
@@ -1167,14 +1236,19 @@ const htmlToLatex = (html) => {
         case 'li': {
             // A checkbox inside a nested list belongs to that nested item.
             const isCheck = Array.from(node.querySelectorAll('input[type="checkbox"]')).some((box) => box.closest('li') === node);
-            const contents = leftskip(prefix + childContent.trimStart() + suffix).trim();
+            const contents = paragraph(prefix + childContent.trim() + suffix).trim();
             return `  \\item${isCheck ? '[$\\square$] ' : ' '}${contents}\n`;
         }
-        case 'br':
+        case 'br': {
           // Only a break between content is an explicit line break; trailing/empty-line <br> is contentEditable filler.
-          return siblingsHaveContent(node.previousSibling, 'previousSibling') && siblingsHaveContent(node.nextSibling, 'nextSibling') ? '\\\\' : '';
+          // After a block there is no line to end. The browser leaves such a <br> for a paragraph whose last link is deleted.
+          const before = contentBeside('previousSibling');
+          return before && !PARAGRAPH_BLOCK_TAGS.has(before.nodeName.toLowerCase()) && contentBeside('nextSibling') ? '\\\\' : '';
+        }
         case 'blockquote': {
-          return leftskip(`\n\\begin{quote}\n${prefix}${childContent}${suffix}\n\\end{quote}\n`);
+          const quote = (body) => `\n\\begin{quote}\n${body}\n\\end{quote}\n`;
+          // The environment resets \leftskip and \rightskip, so its paragraph sets them inside.
+          return quote(paragraph(prefix + childContent + suffix).trim());
         }
         case 'div':
           if (node.classList.contains('texure-columns') && isColumnCount(node.style.columnCount)) {
@@ -1183,13 +1257,12 @@ const htmlToLatex = (html) => {
           if (node.classList.contains('texure-column-break')) return '\n\\columnbreak\n';
           // Other editable divs use the same paragraph formatting as p.
         case 'p': {
-          const hasIndentStyle = !!(marginLeft || marginRight || paddingLeft || paddingRight || textIndent);
-          if (hasIndentStyle) {
-            const raw = marginLeft || paddingLeft || textIndent;
-            if (cssLengthToLatexLength(raw)) return leftskip(prefix + childContent + suffix, raw);
-          }
-          if (align === 'left' || align === 'center' || align === 'right' || align === 'justify') return prefix + childContent.trim() + suffix;
-          return prefix + `\n\n${childContent}\n\n` + suffix;
+          const indent = marginLeft || paddingLeft;
+          // TeX skips spaces at either end of a paragraph, and a rebuilt page has none there.
+          const text = childContent.trim();
+          if (lengths || cssLengthToTex(indent)) return paragraph(prefix + text + suffix, indent);
+          if (align === 'left' || align === 'center' || align === 'right' || align === 'justify') return prefix + text + suffix;
+          return prefix + `\n\n${text}\n\n` + suffix;
         }
         default: return prefix + childContent + suffix;
       }
@@ -1209,7 +1282,10 @@ const htmlToLatex = (html) => {
   for (const run of raw.matchAll(/\uE000+/g)) longest = Math.max(longest, run[0].length);
   mathNewline = `\uE001${'\uE000'.repeat(longest + 1)}\uE001`;
   literalEdge = `\uE001${'\uE000'.repeat(longest + 1)}\uE003`;
-  return collapse(serialize()).trim().replaceAll(literalEdge, '').replaceAll(mathNewline, '\n');
+  commentEnd = `\uE001${'\uE000'.repeat(longest + 1)}\uE004`;
+  // Whatever follows a comment starts on the next line, or it would become part of the comment.
+  return collapse(serialize()).trim().replaceAll(literalEdge, '')
+    .replace(new RegExp(commentEnd + '$'), '').replace(new RegExp(commentEnd + '[ \\t]*\\n?', 'g'), '\n').replaceAll(mathNewline, '\n');
 };
 
 // Parse LaTeX log to a short human-friendly summary

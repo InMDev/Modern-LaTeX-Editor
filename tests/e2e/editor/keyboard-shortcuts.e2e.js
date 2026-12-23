@@ -13,7 +13,7 @@ for (const [platform, modifier] of [['MacIntel', 'Meta'], ['Win32', 'Control']])
     test.beforeEach(async ({ page, context, baseURL }) => {
       await blockExternalRequests(page, context, baseURL);
       await page.addInitScript((value) => Object.defineProperty(navigator, 'platform', { get: () => value }), platform);
-      await page.goto(baseURL);
+      await page.goto(new URL('?mode=document', baseURL).href);
       await seed(page, SAMPLE + '\n\nUnchanged paragraph.');
     });
 

@@ -30,7 +30,7 @@ export const inferRequiredPackages = (latexBody) => {
 
 // These chooser languages have no driver in the bundled TeX Live listings package.
 const PLAIN_LISTING_LANGUAGES = new Set(['javascript', 'typescript', 'rust', 'json', 'yaml', 'css']);
-const LISTING_DEFAULTS = String.raw`\lstset{basicstyle=\ttfamily,columns=fullflexible,keepspaces=true,showstringspaces=false,tabsize=4,keywordstyle={},commentstyle={},stringstyle={}}`;
+export const LISTING_DEFAULTS = String.raw`\lstset{basicstyle=\ttfamily,columns=fullflexible,keepspaces=true,showstringspaces=false,tabsize=4,keywordstyle={},commentstyle={},stringstyle={}}`;
 
 export const ensureListingPreamble = (preamble, body) => {
   const listings = Array.from(body.matchAll(CODE_ENVIRONMENT_RE)).filter((match) => match[1] === 'lstlisting');
@@ -50,19 +50,15 @@ export const ensureListingPreamble = (preamble, body) => {
   return appendToPreamble(withPackage, declarations);
 };
 
+export const declaredPackages = (source) => new Set(Array.from(withoutComments(source).matchAll(USEPACKAGE_RE),
+  (match) => match[1].split(',').map((name) => name.trim()).filter(Boolean)).flat());
+
 export const ensureUsePackagesInPreamble = (preambleWithBeginDoc, packageNames) => {
   const preamble = String(preambleWithBeginDoc || '');
   const wanted = (packageNames || []).map((p) => String(p || '').trim()).filter(Boolean);
   if (!wanted.length) return preamble;
 
-  const existing = new Set();
-  const active = withoutComments(preamble);
-  let m;
-  while ((m = USEPACKAGE_RE.exec(active))) {
-    const inside = (m[1] || '').split(',').map((s) => s.trim()).filter(Boolean);
-    for (const p of inside) existing.add(p);
-  }
-
+  const existing = declaredPackages(preamble);
   const missing = wanted.filter((p) => !existing.has(p));
   if (!missing.length) return preamble;
 

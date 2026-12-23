@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import BibliographyControls from '../../src/features/bibliography/BibliographyControls';
+import BibliographyDialog from '../../src/features/bibliography/BibliographyDialog';
 
 const main = { path: 'main.tex', content: 'Before\r\n\\cite{missing}\r\nAfter' };
 const file = (path, content) => ({ path, content });
@@ -16,8 +16,10 @@ function Harness({ files = [main], active = 'main.tex', failure }) {
     if (failure) throw new Error(failure);
     setProject(updater(project));
   }
-  return <BibliographyControls project={project} applyProject={applyProject}
-    sourceRef={{ current: { selectionStart: 7, selectionEnd: 7 } }} onSelectRange={onSelectRange} />;
+  const [open, setOpen] = useState(false);
+  return <><button onClick={() => setOpen(true)}>Bibliography</button>
+    {open && <BibliographyDialog project={project} applyProject={applyProject} sourceRef={{ current: { selectionStart: 7, selectionEnd: 7 } }}
+      onSelectRange={onSelectRange} onClose={() => setOpen(false)} />}</>;
 }
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); });

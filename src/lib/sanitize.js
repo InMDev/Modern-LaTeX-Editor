@@ -71,8 +71,10 @@ const GLOBAL_ATTRS = new Set([
   'data-texure-code',
   'data-texure-code-options',
   'data-texure-image-id',
+  'data-texure-image-path',
   'data-texure-temp-id',
   'data-texure-img-width',
+  'data-texure-img-options',
   'data-texure-img-angle',
   'data-texure-img-x',
   'data-texure-img-y',
@@ -83,7 +85,7 @@ const GLOBAL_ATTRS = new Set([
 ]);
 
 const TAG_ATTRS = {
-  a: new Set(['href', 'target', 'rel', ...GLOBAL_ATTRS]),
+  a: new Set(['href', 'data-texure-href', 'target', 'rel', ...GLOBAL_ATTRS]),
   img: new Set(['src', 'alt', ...GLOBAL_ATTRS]),
   input: new Set(['type', 'disabled', 'value', ...GLOBAL_ATTRS]),
   textarea: new Set(['value', 'wrap', 'rows', 'spellcheck', ...GLOBAL_ATTRS]),
@@ -125,6 +127,8 @@ const BASE_ALLOWED_STYLES = new Set([
   'max-width',
   'margin-left',
   'margin-right',
+  'margin-top',
+  'margin-bottom',
   'padding-left',
   'padding-right',
   'text-indent',
@@ -180,15 +184,23 @@ const SAFE_URL_RE = /^(https?:|mailto:|tel:|#|\/|\.{1,2}\/)/i;
 // For local project assets (e.g. `images/a.png`), allow simple relative paths that do not contain a scheme (`:`).
 const SAFE_IMG_SRC_RE = /^(https?:|blob:|\/|\.{1,2}\/|data:image\/(png|jpeg|jpg|gif|webp|svg\+xml);|[a-z0-9][^:\s]*$)/i;
 
-const SAFE_LENGTH_RE = /^-?(?:\d+|\d*\.\d+)(?:em|ex|mu|pt|px|rem|%)$/i;
+const SAFE_LENGTH_RE = /^-?(?:\d+|\d*\.\d+)(?:em|ex|mu|pt|px|in|rem|%)$/i;
 const SAFE_ZERO_RE = /^-?0(?:\.0+)?$/;
 const isSafeLength = (value) => SAFE_ZERO_RE.test(value) || SAFE_LENGTH_RE.test(value);
+
+// A browser writes the four margins of a formatted paragraph as one declaration.
+const splitMargin = (part) => {
+  const values = /^\s*margin\s*:\s*(\S+(?:\s+\S+){0,3})\s*$/i.exec(part)?.[1].split(/\s+/);
+  if (!values) return part;
+  const [top, right = top, bottom = top, left = right] = values;
+  return [`margin-top: ${top}`, `margin-right: ${right}`, `margin-bottom: ${bottom}`, `margin-left: ${left}`];
+};
 
 const sanitizeStyle = (styleText, { allowKatex = false } = {}) => {
   if (!styleText) return '';
   const allowedStyles = allowKatex ? KATEX_ALLOWED_STYLES : BASE_ALLOWED_STYLES;
   const out = [];
-  for (const part of styleText.split(';')) {
+  for (const part of styleText.split(';').flatMap(splitMargin)) {
     const [rawProp, ...rawValParts] = part.split(':');
     const prop = (rawProp || '').trim().toLowerCase();
     const value = rawValParts.join(':').trim();
@@ -212,6 +224,8 @@ const sanitizeStyle = (styleText, { allowKatex = false } = {}) => {
           prop === 'height' ||
           prop === 'margin-left' ||
           prop === 'margin-right' ||
+          prop === 'margin-top' ||
+          prop === 'margin-bottom' ||
           prop === 'padding-left' ||
           prop === 'padding-right' ||
           prop === 'text-indent') &&
@@ -224,8 +238,8 @@ const sanitizeStyle = (styleText, { allowKatex = false } = {}) => {
   return out.join('; ');
 };
 
-const isSafeHref = (href) => typeof href === 'string' && SAFE_URL_RE.test(href.trim());
-const isSafeImgSrc = (src) => typeof src === 'string' && SAFE_IMG_SRC_RE.test(src.trim());
+export const isSafeHref = (href) => typeof href === 'string' && SAFE_URL_RE.test(href.trim());
+export const isSafeImgSrc = (src) => typeof src === 'string' && SAFE_IMG_SRC_RE.test(src.trim());
 
 const unwrapElement = (el) => {
   const parent = el.parentNode;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createProject, validateProject } from './project';
 import { loadProject, saveProject } from './projectStore';
+import { starterProject } from './starterProject';
 
 export function useProject() {
   const [project, setProject] = useState(null);
@@ -9,15 +10,20 @@ export function useProject() {
   const latest = useRef(null);
   const durable = useRef(null);
   const exported = useRef(null);
+  const starter = useRef(null);
   const queue = useRef(Promise.resolve());
 
   useEffect(() => {
     let open = true;
-    loadProject().then(snapshot => {
+    loadProject().then(async snapshot => {
+      const initial = snapshot.revision ? null : await starterProject();
       if (!open) return;
+      // The first save compares with this snapshot, so starter files must not appear in it as already stored.
       durable.current = snapshot;
-      latest.current = snapshot.project;
-      setProject(snapshot.project);
+      starter.current = initial;
+      exported.current = initial?.project ?? null;
+      latest.current = initial?.project ?? snapshot.project;
+      setProject(latest.current);
     }).catch(error => {
       if (!open) return;
       setProblem('Could not recover the project. ' + error.message);
@@ -51,5 +57,7 @@ export function useProject() {
     finally { if (queue.current === work) setSaving(false); }
   }, []);
 
-  return { project, applyProject, latest, saving, problem, markExported: value => { exported.current = value; } };
+  // Starter content is saved with the first edit. Until then it can be replaced without losing anything.
+  const untouched = project && project === starter.current?.project ? starter.current : null;
+  return { project, untouched, applyProject, latest, saving, problem, markExported: value => { exported.current = value; } };
 }

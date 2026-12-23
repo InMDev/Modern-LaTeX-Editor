@@ -25,7 +25,7 @@ const blockedByPage = new WeakMap();
 
 test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
   blockedByPage.set(page, await blockExternalRequests(page, context, baseURL));
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page).toHaveTitle('Modern LaTex');
   await expect(page.getByRole('button', { name: 'File menu' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Split', exact: true })).toBeVisible();
@@ -454,40 +454,23 @@ test('code block: fuzzes typing and deletion against a plain-text model', async 
   }
 });
 
-for (const { label, button, heading, length, selector, cssProp, cmd } of [
-  { label: 'horizontal', button: 'hspace', heading: 'Insert Horizontal Space', length: '2em', selector: 'span', cssProp: 'width', cmd: '\\hspace{2em}' },
-  { label: 'vertical', button: 'vspace', heading: 'Insert Vertical Space', length: '12pt', selector: 'div', cssProp: 'height', cmd: '\\vspace{12pt}' },
+for (const { label, selector, cssProp, length, cmd } of [
+  { label: 'horizontal', selector: 'span', cssProp: 'width', length: '2em', cmd: '\\hspace{2em}' },
+  { label: 'vertical', selector: 'div', cssProp: 'height', length: '12pt', cmd: '\\vspace{12pt}' },
 ]) {
-  test(`${label} space dialog validates, cancels and inserts`, async ({ page }) => {
-    const dialog = modal(page, heading);
-    const field = dialog.getByPlaceholder('e.g. 1em, 12pt, 0.5cm');
-    const insert = dialog.getByRole('button', { name: 'Insert', exact: true });
-    const before = await source(page).inputValue();
-
-    await insertButton(page, button).click();
-    await expect(dialog).toBeVisible();
-    await expect(field).toHaveValue('1em');
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(dialog).toHaveCount(0);
-    await expect(source(page)).toHaveValue(before);
-
-    await insertButton(page, button).click();
-    await field.fill('   ');
-    await expect(insert).toBeDisabled();
-    await field.fill(length);
-    await insert.click();
-    await expect(dialog).toHaveCount(0);
-
+  test(`${label} space in the source shows on the page and survives a visual edit, without a button of its own`, async ({ page }) => {
+    await expect(page.getByRole('tabpanel', { name: 'Insert' }).getByRole('button', { name: /(Horizontal|Vertical) Space/ })).toHaveCount(0);
+    await source(page).fill('\\documentclass{article}\n\\begin{document}\nBefore ' + cmd + ' after.\n\\end{document}\n');
     const marker = editor(page).locator(`${selector}[data-texure-latex]`);
     await expect(marker).toHaveAttribute('data-texure-latex', cmd);
     await expect(marker).toBeVisible();
     await expect(marker).toHaveAttribute('contenteditable', 'false');
     expect(await marker.evaluate((el, prop) => el.style[prop], cssProp)).toBe(length);
+    await editor(page).getByText('after.').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Typed.');
+    await expect(source(page)).toHaveValue(/Typed\./);
     await expect(source(page)).toHaveValue(literal(cmd));
-    await expect(source(page)).toHaveValue(literal(SAMPLE));
-
-    await rebuildVisual(page);
-    await expect(editor(page).locator(`${selector}[data-texure-latex]`)).toHaveAttribute('data-texure-latex', cmd);
   });
 }
 

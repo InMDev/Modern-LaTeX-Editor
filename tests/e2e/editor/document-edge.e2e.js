@@ -22,7 +22,7 @@ test.beforeEach(async ({ page, context, baseURL }) => {
 
 test('opening a file with autosave off preserves the replaced document in history', async ({ page, baseURL }) => {
   await page.addInitScript(() => { delete window.showOpenFilePicker; });
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page.getByText('Autosave on this browser')).toBeVisible();
   await source(page).fill(changed);
   await menu(page, 'Settings');
@@ -46,7 +46,7 @@ test('opening a file with autosave off preserves the replaced document in histor
 });
 
 test('reopening with autosave off uses the starter document and retains the saved version', async ({ page, baseURL }) => {
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const starter = await source(page).inputValue();
   await source(page).fill(original);
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
@@ -74,10 +74,10 @@ test('reopening with autosave off uses the starter document and retains the save
 });
 
 test('a stale tab cannot overwrite a newer saved draft and can download its own copy', async ({ page, context, baseURL }) => {
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page.getByText('Autosave on this browser')).toBeVisible();
   const other = await context.newPage();
-  await other.goto(baseURL);
+  await other.goto(new URL('?mode=document', baseURL).href);
   await expect(other.getByText('Autosave on this browser')).toBeVisible();
   await source(page).fill(original);
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
@@ -93,7 +93,7 @@ test('a stale tab cannot overwrite a newer saved draft and can download its own 
 
 test('storage unavailability is visible and does not prevent downloading', async ({ page, baseURL }) => {
   await page.addInitScript(() => { Object.defineProperty(window, 'indexedDB', { value: undefined, configurable: true }); });
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page.getByRole('alert')).toContainText('Browser storage is unavailable');
   await source(page).fill(changed);
   const download = page.waitForEvent('download');
@@ -111,7 +111,7 @@ test('opening a slow native file serializes replacement and detaches the old han
       createWritable: async () => { throw new Error('Renaming must not write to the original file'); },
     }];
   });
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(page.getByText('Autosave on this browser')).toBeVisible();
   await source(page).fill(changed);
   await menu(page, 'Open');
@@ -134,13 +134,13 @@ test('opening a slow native file serializes replacement and detaches the old han
 
 
 test('reopened tabs share the saved draft and protect newer edits from a stale tab', async ({ page, context, baseURL }) => {
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await source(page).fill(original);
   await expect(page.getByText('Autosaved on this browser')).toBeVisible();
   await page.reload();
   await expect(source(page)).toHaveValue(original);
   const other = await context.newPage();
-  await other.goto(baseURL);
+  await other.goto(new URL('?mode=document', baseURL).href);
   await expect(source(other)).toHaveValue(original);
   await source(other).fill(changed);
   await expect(other.getByText('Autosaved on this browser')).toBeVisible();

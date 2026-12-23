@@ -4,7 +4,7 @@ import { blockExternalRequests } from '../../support/documentJourney.js';
 
 test('a mixed authoring document downloads as an offline reader with tables, linked notes and literal custom source', async ({ page, context, browser, baseURL }, testInfo) => {
   await blockExternalRequests(page, context, baseURL);
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   const custom = String.raw`\decision{Ship <Thursday> & Friday}`;
   const document = String.raw`\documentclass{article}
 \begin{document}

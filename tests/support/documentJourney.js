@@ -49,7 +49,7 @@ export async function runDocumentJourney(page, baseURL) {
   const rename = page.getByRole('button', { name: 'Rename document' });
   const fileMenu = () => page.getByRole('button', { name: 'File menu' }).click();
 
-  await page.goto(baseURL);
+  await page.goto(new URL('?mode=document', baseURL).href);
   await expect(source).toBeVisible();
 
   await rename.click();

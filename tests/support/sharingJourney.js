@@ -83,7 +83,7 @@ export function sharingJourneys(test) {
       try {
         const reader = await peer.newPage();
         const readerNetwork = await observe(reader, peer, baseURL, service);
-        await reader.goto(baseURL);
+        await reader.goto(new URL('?mode=document', baseURL).href);
         await localSource(reader).fill('Reader private draft');
         await expect(reader.getByText('Autosaved on this browser')).toBeVisible();
         const privateDraft = await readStoredWorkspace(reader, baseURL);
@@ -122,7 +122,7 @@ export function sharingJourneys(test) {
         expect(files).toEqual(Object.fromEntries(Object.entries(entries).map(([name, bytes]) => [name, bytes.toString('base64')])));
         expect(readerNetwork.calls).toContain('GET');
         expect(readerNetwork.calls).not.toContain('POST');
-        await reader.goto(baseURL);
+        await reader.goto(new URL('?mode=document', baseURL).href);
         await expect(localSource(reader)).toHaveValue('Reader private draft');
         expect(await readStoredWorkspace(reader, baseURL)).toEqual(privateDraft);
       } finally { await peer.close(); }
@@ -137,7 +137,7 @@ export function sharingJourneys(test) {
       try {
         const guest = await peer.newPage();
         const guestNetwork = await observe(guest, peer, baseURL, service);
-        await page.goto(baseURL);
+        await page.goto(new URL('?mode=document', baseURL).href);
         await localSource(page).fill('Middle');
         await expect(page.getByText('Autosaved on this browser')).toBeVisible();
         const ownerDraft = await readStoredWorkspace(page, baseURL);
@@ -182,7 +182,7 @@ export function sharingJourneys(test) {
         guestNetwork.relayOffline = false;
         await expect(sharedSource(page)).toHaveValue(converged + ' (unsent)', { timeout: 12_000 });
         await expect(status(guest, 'Synced')).toBeVisible();
-        await page.goto(baseURL);
+        await page.goto(new URL('?mode=document', baseURL).href);
         await expect(localSource(page)).toHaveValue('Middle');
         expect(await readStoredWorkspace(page, baseURL)).toEqual(ownerDraft);
       } finally { await peer.close(); }
