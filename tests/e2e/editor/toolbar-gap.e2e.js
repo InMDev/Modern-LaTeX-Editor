@@ -83,7 +83,7 @@ test.use({ viewport: { width: 1920, height: 900 } });
 test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
   blockedRequests.set(page, await blockExternalRequests(page, context, baseURL));
   await page.goto(new URL('?mode=document', baseURL).href);
-  await expect(page).toHaveTitle('Modern LaTex');
+  await expect(page).toHaveTitle('Texure');
   await expect(button(page, 'File menu')).toBeVisible();
   await expect(button(page, 'Split')).toBeVisible();
   await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
@@ -263,7 +263,7 @@ test('a document formatted with several ribbon controls exports a real PDF with 
   expect(pdf.text).toMatch(/\/BaseFont\s*\/[A-Z]{6}\+CMBX12/);
   expect(pdf.text).toMatch(/\/BaseFont\s*\/[A-Z]{6}\+CMBX10/);
   expect(assets).toContainEqual({ path: '/browser-compiler/busytex/texlive-recommended.data', status: 200 });
-  expect(blocked.filter((url) => /\/api\/|localhost:5001|latexonline\.cc|rtex\.probably\.rocks/i.test(url))).toEqual([]);
+  expect(blocked.filter((url) => /\/api\/|latexonline\.cc|rtex\.probably\.rocks/i.test(url))).toEqual([]);
   await expect(source(page)).toHaveValue(latex);
   await page.screenshot({ path: testInfo.outputPath('formatted-result.png'), fullPage: true });
 });

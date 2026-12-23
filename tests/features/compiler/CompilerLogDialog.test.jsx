@@ -33,8 +33,8 @@ describe('CompilerLogDialog', () => {
     expect(screen.getByText('Failed to fetch log: Network error')).toBeTruthy();
   });
 
-  it.each(['remote', 'local'])('shows a fetching message while loading in %s mode', (compilerMode) => {
-    renderDialog({ loading: true, compilerMode, compileSummary: 'ignored', logText: 'old log' });
+  it('shows a fetching message while loading in remote mode', () => {
+    renderDialog({ loading: true, compilerMode: 'remote', compileSummary: 'ignored', logText: 'old log' });
     expect(screen.getByText('Fetching log…')).toBeTruthy();
     expect(screen.queryByText('ignored')).toBeNull();
     expect(document.querySelector('pre')).toBeNull();

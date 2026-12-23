@@ -11,7 +11,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 const sharingPort = port + 100;
 const sharingURL = `http://127.0.0.1:${sharingPort}`;
 const sharingTests = /[\\/](?:sharing|shared-project-pdf)\.e2e\.js$/;
-const env = { BASE_PATH: '/', VITE_ENABLE_RTEX: 'false', VITE_STATIC_PAGES: 'false' };
+const env = { BASE_PATH: '/', VITE_ENABLE_REMOTE_COMPILER: 'false', VITE_ENABLE_RTEX: 'false', VITE_STATIC_PAGES: 'false' };
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
 
 export default defineConfig({

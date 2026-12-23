@@ -70,7 +70,7 @@ export const DEFAULT_LATEX = `\\documentclass{article}
 
 \\section{Rich Text and Math Demo}
 
-Welcome to \\textbf{Modern LaTex}. Click the equation below to edit it!
+Welcome to \\textbf{Texure}. Click the equation below to edit it!
 
 \\subsection{Math Equations}
 Here is a display equation:

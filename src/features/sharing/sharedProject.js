@@ -8,7 +8,7 @@ export const SHARE_LIMIT = 8 * 1024 * 1024;
 
 export function serviceURL(input) {
   const url = new URL(input);
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const local = ['localhost', '127.0.0.1'].includes(url.hostname);
   if ((url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||
       url.username || url.password || url.search || url.hash) {
     throw new Error('Enter an HTTPS service URL, or use HTTP on localhost.');

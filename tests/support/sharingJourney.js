@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createShareServer } from '../../scripts/share-server.mjs';
 import { blockExternalRequests, readStoredWorkspace } from './documentJourney.js';
-import { ALLOWED_BLOCKED } from './wysiwygInsert.js';
 
 const localSource = p => p.getByRole('textbox', { name: 'LaTeX source' });
 const sharedSource = p => p.getByRole('textbox', { name: 'Shared source' });
@@ -44,7 +43,7 @@ export async function share(page, trigger, action, service, { calls, blocked }, 
   const dialog = page.getByRole('dialog', { name: 'Share project' });
   await dialog.getByRole('textbox', { name: 'Sharing service URL' }).fill(service);
   expect(calls).toEqual([]);
-  expect(blocked.filter(url => !ALLOWED_BLOCKED.has(url))).toEqual([]);
+  expect(blocked).toEqual([]);
   await dialog.getByRole('button', { name: action }).click();
   const output = dialog.getByRole('textbox', { name: 'Share link' });
   await expect(output).toHaveValue(/^https?:\/\//);
@@ -61,7 +60,7 @@ export async function enter(page, link, action, { calls, blocked }) {
   const consent = page.getByRole('button', { name: action });
   await expect(consent).toBeVisible();
   expect(calls).toHaveLength(previous);
-  expect(blocked.filter(url => !ALLOWED_BLOCKED.has(url))).toEqual([]);
+  expect(blocked).toEqual([]);
   await consent.click();
 }
 

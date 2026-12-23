@@ -2,7 +2,7 @@ import columnStyles from './multicols.css?inline';
 import katex from 'katex';
 import { siunitxPreviewMode, siunitxMathTex } from './siunitx';
 import { latexToHtml, numberFootnotes, readFootnote, splitLatexDocument } from './latex';
-import { sanitizeEditorHtml } from './sanitize';
+import { restoreStoredImages, sanitizeEditorHtml } from './sanitize';
 import { getImageRecord } from './idb';
 
 const readerStyles = columnStyles + `
@@ -72,6 +72,7 @@ async function readingContent(source, result, notes, siunitx) {
   const template = result.createElement('template');
   template.innerHTML = sanitizeEditorHtml(latexToHtml(source.toWellFormed(), siunitx));
   const content = template.content;
+  restoreStoredImages(content);
   for (const widget of content.querySelectorAll('.texure-codeblock')) {
     const pre = result.createElement('pre');
     const code = result.createElement('code');

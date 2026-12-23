@@ -6,6 +6,7 @@ import {
   unescapeLatex,
   fetchWithTimeout,
   readJSONSafe,
+  latexToBlocks,
   latexToHtml,
   htmlToLatex,
   summarizeLatexLog,
@@ -152,8 +153,8 @@ Inline $a+b$ and display:
       throw new Error('bad katex');
     });
     try {
-      expect(latexToHtml('$a+b$')).toContain('text-red-500');
-      expect(render).toHaveBeenCalledWith('a+b', { displayMode: false, throwOnError: false, trust: false });
+      expect(latexToHtml('$q+r$')).toContain('text-red-500');
+      expect(render).toHaveBeenCalledWith('q+r', { displayMode: false, throwOnError: false, trust: false });
     } finally {
       render.mockRestore();
     }
@@ -943,6 +944,23 @@ Indented
     await expect(compileMissing('x')).rejects.toThrow(/Configured WASM module not found/i);
 
     vi.unstubAllEnvs();
+  });
+
+  it('renders an equation once while it stays on the page, and keeps no others', () => {
+    const render = vi.spyOn(katex, 'renderToString');
+    try {
+      latexToBlocks('$once + 1$ typed');
+      latexToBlocks('$once + 1$ typed more');
+      expect(render).toHaveBeenCalledTimes(1);
+      latexToHtml('$elsewhere$');
+      latexToBlocks('$once + 1$ typed again');
+      expect(render).toHaveBeenCalledTimes(2);
+      latexToBlocks('$once + 2$');
+      latexToBlocks('$once + 1$');
+      expect(render).toHaveBeenCalledTimes(4);
+    } finally {
+      render.mockRestore();
+    }
   });
 
   it('compileWithWasmLatex handles non-browser environments', async () => {

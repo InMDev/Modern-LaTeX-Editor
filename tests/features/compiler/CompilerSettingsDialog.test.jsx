@@ -10,8 +10,6 @@ function renderSettings(overrides = {}) {
   const props = {
     compilerMode: 'wasm',
     onSelectCompilerMode: vi.fn(),
-    localCompilerUrl: 'http://localhost:7777',
-    onLocalCompilerUrlChange: vi.fn(),
     autosaveEnabled: true,
     onToggleAutosave: vi.fn(),
     onShowLogs: vi.fn(),
@@ -23,29 +21,11 @@ function renderSettings(overrides = {}) {
 }
 
 describe('compiler settings dialog', () => {
-  it('reflects the active mode and delegates each compiler choice', () => {
-    const props = renderSettings({ compilerMode: 'local' });
-    expect(screen.getByRole('radio', { name: /Local Compiler/ }).checked).toBe(true);
-    fireEvent.click(screen.getByRole('radio', { name: /In-Browser WASM/ }));
-    fireEvent.click(screen.getByRole('radio', { name: /Remote Server/ }));
-    expect(props.onSelectCompilerMode.mock.calls).toEqual([['wasm'], ['remote']]);
-  });
-
-  it('passes local URL edits back to the preference owner', () => {
-    const props = renderSettings({ compilerMode: 'local' });
-    const input = screen.getByPlaceholderText('http://localhost:5001');
-    expect(input.value).toBe('http://localhost:7777');
-    fireEvent.change(input, { target: { value: 'http://localhost:8888' } });
-    expect(props.onLocalCompilerUrlChange).toHaveBeenCalledWith('http://localhost:8888');
-    expect(screen.getByText(/accepts unauthenticated requests/)).toBeTruthy();
-  });
-
-  it('hides the local URL outside local mode and keeps the license link', () => {
-    const props = renderSettings();
-    expect(screen.queryByPlaceholderText('http://localhost:5001')).toBeNull();
+  it('states the only compiler as information, with its license link', () => {
+    renderSettings();
+    expect(screen.getByRole('region', { name: 'Compilation Engine' }).textContent).toMatch(/In-Browser WASM/);
+    expect(screen.queryByRole('radio')).toBeNull();
     expect(screen.getByRole('link', { name: 'Licenses and source' }).getAttribute('href')).toBe(COMPILER_NOTICE_URL);
-    fireEvent.click(screen.getByRole('radio', { name: /Local Compiler/ }));
-    expect(props.onSelectCompilerMode).toHaveBeenCalledWith('local');
   });
 
   it('reflects autosave and delegates toggling it and opening logs', () => {

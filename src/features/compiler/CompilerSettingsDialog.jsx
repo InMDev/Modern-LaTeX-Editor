@@ -1,14 +1,13 @@
 import React from 'react';
 import { FileText, Settings, X } from 'lucide-react';
 import { BROWSER_COMPILER_FIRST_LOAD_MB } from '../../lib/browserCompiler';
-import { STATIC_PAGES, COMPILER_NOTICE_URL } from './useCompilerPreferences';
+import { ENABLE_REMOTE_COMPILER } from '../../constants/flags';
+import { COMPILER_NOTICE_URL } from './useCompilerPreferences';
 import { useModalDialog } from './useModalDialog';
 
 export default function CompilerSettingsDialog({
   compilerMode,
   onSelectCompilerMode,
-  localCompilerUrl,
-  onLocalCompilerUrlChange,
   autosaveEnabled,
   autosaveDisabled,
   autosaveProblem,
@@ -17,6 +16,15 @@ export default function CompilerSettingsDialog({
   onClose,
 }) {
   const dialog = useModalDialog();
+  const browserCompiler = (
+    <div>
+      <span className="font-medium text-slate-800">In-Browser WASM (Experimental)</span>
+      <p className="text-xs text-slate-500 mt-0.5">
+        Compiles with pdfLaTeX (BusyTeX, TeX Live recommended and siunitx) in a Web Worker; the browser compiler does not send your source to a compilation service. The first compile downloads about {BROWSER_COMPILER_FIRST_LOAD_MB} MB, which the browser then caches. Nothing is downloaded until you export, preview or choose Show logs. Available packages come from the bundled distribution. BibTeX and Biber are unavailable.{' '}
+        <a href={COMPILER_NOTICE_URL} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Licenses and source</a>
+      </p>
+    </div>
+  );
   return (
       <dialog ref={dialog} aria-labelledby="settings-title" onCancel={(event) => { event.preventDefault(); onClose(); }}
         className="m-auto max-h-[90dvh] w-[92vw] max-w-md overflow-auto rounded-lg border border-slate-200 bg-white text-slate-800 shadow-xl backdrop:bg-black/40">
@@ -44,43 +52,22 @@ export default function CompilerSettingsDialog({
               </label>
               {autosaveProblem && <p role="alert" className="mt-2 text-xs text-red-700">{autosaveProblem}</p>}
             </section>
-            <fieldset>
-              <legend className="mb-2 text-xs font-semibold text-slate-600">Compilation Engine</legend>
-              <div className="flex flex-col gap-2">
-                <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="compilerMode"
-                    value="wasm"
-                    checked={compilerMode === 'wasm'}
-                    onChange={() => onSelectCompilerMode('wasm')}
-                    className="mt-0.5"
-                  />
-                  <div>
-                    <span className="font-medium text-slate-800">In-Browser WASM (Experimental)</span>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Compiles with pdfLaTeX (BusyTeX, TeX Live recommended and siunitx) in a Web Worker; the browser compiler does not send your source to a compilation service. The first compile downloads about {BROWSER_COMPILER_FIRST_LOAD_MB} MB, which the browser then caches. Nothing is downloaded until you export, preview or choose Show logs. Available packages come from the bundled distribution. BibTeX and Biber are unavailable.{' '}
-                      <a href={COMPILER_NOTICE_URL} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Licenses and source</a>
-                    </p>
-                  </div>
-                </label>
+            {ENABLE_REMOTE_COMPILER ? (
+              <fieldset>
+                <legend className="mb-2 text-xs font-semibold text-slate-600">Compilation Engine</legend>
+                <div className="flex flex-col gap-2">
+                  <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="compilerMode"
+                      value="wasm"
+                      checked={compilerMode === 'wasm'}
+                      onChange={() => onSelectCompilerMode('wasm')}
+                      className="mt-0.5"
+                    />
+                    {browserCompiler}
+                  </label>
 
-                <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="compilerMode"
-                    value="local"
-                    checked={compilerMode === 'local'}
-                    onChange={() => onSelectCompilerMode('local')}
-                    className="mt-0.5"
-                  />
-                  <div>
-                    <span className="font-medium text-slate-800">Local Compiler (localhost)</span>
-                    <p className="text-xs text-slate-500 mt-0.5">Use your machine's local TeX distribution via a helper server. The bundled helper is not sandboxed and can be accessed by other websites; do not run it without restricting and securing it.</p>
-                  </div>
-                </label>
-
-                {!STATIC_PAGES && (
                   <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
                     <input
                       type="radio"
@@ -95,24 +82,13 @@ export default function CompilerSettingsDialog({
                       <p className="text-xs text-slate-500 mt-0.5">Sends your source to public compilers through the dev server's /api proxy. Requires internet and is subject to server availability and throttling.</p>
                     </div>
                   </label>
-                )}
-              </div>
-            </fieldset>
-
-            {compilerMode === 'local' && (
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-md flex flex-col gap-2">
-                <label className="text-xs font-semibold text-slate-600">Local Helper Server URL</label>
-                <input
-                  type="text"
-                  value={localCompilerUrl}
-                  onChange={(e) => onLocalCompilerUrlChange(e.target.value)}
-                  placeholder="http://localhost:5001"
-                  className="px-3 py-1.5 text-xs rounded border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200 font-mono w-full"
-                />
-                <div className="text-[10px] leading-relaxed text-slate-500 mt-1">
-                  Use a secured helper and enter its URL above. The bundled helper accepts unauthenticated requests from any origin and runs LaTeX without a sandbox. Do not run it until those risks are addressed.
                 </div>
-              </div>
+              </fieldset>
+            ) : (
+              <section aria-labelledby="compiler-settings-title" className="text-sm">
+                <h3 id="compiler-settings-title" className="mb-2 text-xs font-semibold text-slate-600">Compilation Engine</h3>
+                {browserCompiler}
+              </section>
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">

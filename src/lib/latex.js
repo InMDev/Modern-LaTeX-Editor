@@ -6,7 +6,7 @@ import { tikzDescription, tikzSvg } from './tikzDrawing';
 import { escapeLatex } from './latexText';
 import { parseSpreadsheet, spreadsheetHtml, spreadsheetLatex } from './spreadsheet';
 import { codeSpanAt, customLatexRanges, findCodeSpans, findScopedGroupEnd, footnoteEnd, footnoteHead, isColumnCount, mapCustomLatex } from './customLatex';
-import { isSafeHref, isSafeImgSrc } from './sanitize';
+import { REMOTE_IMAGE, isSafeHref, isSafeImgSrc, storedImage } from './sanitize';
 import { cssLengthToTex, paragraphCss, paragraphTexLengths, writeParagraphGroup } from './paragraphFormat';
 import { CODE_ENVIRONMENT_RE, CODE_LANGUAGES, listingOptions, normalizeCodeLanguage, parseListing } from './codeBlock';
 
@@ -341,6 +341,29 @@ const addMeasure = (a, b) => {
   if (b.value === 0) return a;
   return a.unit === b.unit ? { unit: a.unit, value: a.value + b.value } : null;
 };
+// Typing in the source converts the whole document again, and its equations are most of that work. Keeps those of the last
+// page only, because every key typed in an equation makes another one.
+let lastEquations = new Map();
+let equations = null;
+const renderMath = (math, displayMode) => {
+  const key = displayMode + math;
+  try {
+    const html = equations?.get(key) ?? lastEquations.get(key) ??
+      katex.renderToString(math, { displayMode, throwOnError: false, trust: false });
+    equations?.set(key, html);
+    return html;
+  } catch {
+    return '<span class="text-red-500">Error</span>';
+  }
+};
+
+// What the image controls write for a fraction of the line width and an angle.
+const imageOptions = (width, angle) => {
+  const opts = [Number.isFinite(width) && width > 0 && Math.abs(width - 1) >= 1e-6 ? `width=${width}\\linewidth` : 'width=\\linewidth'];
+  if (Number.isFinite(angle) && Math.abs(angle) > 1e-6) opts.push(`angle=${angle}`);
+  return opts.join(',');
+};
+
 const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested = false, allowTikz = true) => {
   let content = String(input || '');
 
@@ -353,14 +376,6 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
     return path.startsWith(TEXURE_IMAGE_PREFIX)
       ? `<img src="${TRANSPARENT_GIF}" data-texure-image-id="${safe(path.slice(TEXURE_IMAGE_PREFIX.length).trim())}" ${attrs} alt="" style="max-width:100%" />`
       : `<img src="${safe(path)}" ${isSafeImgSrc(path) ? '' : `data-texure-image-path="${safe(path)}" `}${attrs} style="max-width:100%" />`;
-  };
-
-  const renderMath = (math, displayMode) => {
-    try {
-      return katex.renderToString(math, { displayMode, throwOnError: false, trust: false });
-    } catch {
-      return '<span class="text-red-500">Error</span>';
-    }
   };
 
   const protect = (str, block = false, source) => {
@@ -764,10 +779,12 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
       const raw = String(src || '').trim();
       // The image controls store a fraction of the line width and an angle. Keep any other options as they were written.
       const controlled = Object.keys(parsed).every((key) => (key === 'width' ? widthFrac != null : key === 'angle' && Number.isFinite(angleDeg)));
+      const written = `data-texure-img-options="${opts.replace(/"/g, '&quot;').replace(/\n/g, '&#10;')}"`;
       return imageHtml(raw, controlled ? [
         widthFrac != null && Number.isFinite(widthFrac) ? `data-texure-img-width="${String(widthFrac)}"` : '',
         angleDeg != null && Number.isFinite(angleDeg) ? `data-texure-img-angle="${String(angleDeg)}"` : '',
-      ].filter(Boolean).join(' ') : `data-texure-img-options="${opts.replace(/"/g, '&quot;').replace(/\n/g, '&#10;')}"`);
+        opts === imageOptions(widthFrac, angleDeg) ? '' : written,
+      ].filter(Boolean).join(' ') : written);
     })
     .replace(/\\includegraphics\s*\{([\s\S]*?)\}/g, (_, src) => {
       const raw = String(src || '').trim();
@@ -817,7 +834,12 @@ const convertLatexSegments = (input, protectedBlocks, reserved, siunitx, nested 
 
   return splitParagraphSegments(content, isBlockPlaceholder).map((seg) => {
     const html = finish(seg.html);
-    return { kind: seg.kind, inner: html, html: seg.kind === 'run' ? `<p>${html}</p>` : html };
+    let unclosed = 0;
+    for (const [tag, closing, name] of seg.html.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>/g)) {
+      if (closing) unclosed -= 1;
+      else if (!tag.endsWith('/>') && !VOID_TAGS.has(name)) unclosed += 1;
+    }
+    return { kind: seg.kind, inner: html, html: seg.kind === 'run' ? `<p>${html}</p>` : html, unclosed };
   });
 };
 
@@ -843,8 +865,10 @@ export const replaceDocumentBody = (source, body, managePreamble = (preamble) =>
   return `${managePreamble(preamble || '\\documentclass{article}\n\\begin{document}')}\n\n${body}\n\n${end || '\\end{document}'}`;
 };
 
-const latexToHtml = (latex, siunitx) => {
-  if (!latex) return "";
+// The HTML of each block of the page, in order. Every block is complete markup of its own: a paragraph that leaves an
+// element open for the next one, as crossed groups and environments do, stays in one block with it.
+const convertDocument = (latex, siunitx) => {
+  if (!latex) return [];
   const source = String(latex);
   const { preamble, body } = splitLatexDocument(source);
   // Text matching our placeholder spelling must never refer to another fragment in the document.
@@ -852,15 +876,37 @@ const latexToHtml = (latex, siunitx) => {
   const settings = /\\(?:tikzset|tikzstyle|pgfkeys|pgfset[a-zA-Z]*)\b/;
   const configured = source.includes('tikzpicture') && settings.test(source) && [preamble, body].some(part =>
     [...customLatexRanges(part)].some(([start, end]) => part.slice(start, end).search(settings) === 0));
-  return convertLatexSegments(body, [], reserved, siunitx ?? siunitxPreviewMode(preamble, body), false, !configured).map((seg) => seg.html).join('');
+  return convertLatexSegments(body, [], reserved, siunitx ?? siunitxPreviewMode(preamble, body), false, !configured).reduce((blocks, { html, unclosed }) => {
+    if (blocks.open) blocks.html[blocks.html.length - 1] += html;
+    else blocks.html.push(html);
+    blocks.open += unclosed;
+    return blocks;
+  }, { html: [], open: 0 }).html;
+};
+
+const latexToHtml = (latex, siunitx) => convertDocument(latex, siunitx).join('');
+// The same HTML for the page, which is drawn block by block and again after each change.
+const latexToBlocks = (latex) => {
+  equations = new Map();
+  try {
+    return convertDocument(latex);
+  } finally {
+    lastEquations = equations;
+    equations = null;
+  }
 };
 
 const htmlToLatex = (html) => {
   if (!html) return "";
   // Reparsing a live contenteditable as HTML moves a browser-created list out
   // of its styled paragraph and discards unsaved form control values.
-  const tempDiv = typeof html === 'string' ? document.createElement('div') : html;
-  if (typeof html === 'string') tempDiv.innerHTML = html;
+  let tempDiv = html;
+  if (typeof html === 'string') {
+    // A detached div would request the images in it. A template does not.
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    tempDiv = template.content;
+  }
 
   const stripZeroWidth = (text) => String(text || '').replace(/[\u200B\uFEFF]/g, '');
 
@@ -1006,6 +1052,10 @@ const htmlToLatex = (html) => {
     }
 
     if (node.nodeType === 1) {
+      if (node.matches(REMOTE_IMAGE)) {
+        const image = storedImage(node);
+        return image ? traverse(image) : '';
+      }
       if (node.classList.contains('texure-tikz')) {
         try {
           const raw = JSON.parse(node.getAttribute('data-texure-source'));
@@ -1188,7 +1238,8 @@ const htmlToLatex = (html) => {
         const group = writeParagraphGroup(inner.trim(), tagName, { ...lengths, left }, relative);
         return aligned ? alignOpen + group + alignClose : `\n\n${group}\n\n`;
       };
-      const hasContent = (n) => !!n && (n.nodeType === 1 ? (n.tagName.toLowerCase() !== 'br' && (!!stripZeroWidth(n.textContent).trim() || !!n.querySelector?.('img, .math-inline') || n.tagName.toLowerCase() === 'img')) : n.nodeType === 3 && !!stripZeroWidth(n.textContent).trim());
+      const CONTENT = `img, .math-inline, ${REMOTE_IMAGE}`;
+      const hasContent = (n) => !!n && (n.nodeType === 1 ? (n.tagName.toLowerCase() !== 'br' && (!!stripZeroWidth(n.textContent).trim() || !!n.querySelector(CONTENT) || n.matches(CONTENT))) : n.nodeType === 3 && !!stripZeroWidth(n.textContent).trim());
       const contentBeside = (step) => {
         for (let n = node[step]; n; n = n[step]) if (hasContent(n)) return n;
         return null;
@@ -1218,19 +1269,9 @@ const htmlToLatex = (html) => {
           const angleAttr = node.getAttribute('data-texure-img-angle');
           const written = node.getAttribute('data-texure-img-options');
           if (written !== null) return prefix + `\\includegraphics${written && `[${written}]`}{${ref}}` + suffix;
-          const opts = [];
-          const widthFrac = widthAttr != null ? Number(widthAttr) : NaN;
-          if (Number.isFinite(widthFrac) && widthFrac > 0) {
-            if (Math.abs(widthFrac - 1) < 1e-6) opts.push('width=\\linewidth');
-            else opts.push(`width=${String(widthFrac)}\\linewidth`);
-          } else {
-            opts.push('width=\\linewidth');
-          }
-	          const angleDeg = angleAttr != null ? Number(angleAttr) : NaN;
-	          if (Number.isFinite(angleDeg) && Math.abs(angleDeg) > 1e-6) opts.push(`angle=${String(angleDeg)}`);
-	          const optText = `[${opts.join(',')}]`;
-	          return prefix + `\\includegraphics${optText}{${ref}}` + suffix;
-	        }
+          const options = imageOptions(Number(widthAttr ?? NaN), Number(angleAttr ?? NaN));
+          return prefix + `\\includegraphics[${options}]{${ref}}` + suffix;
+        }
         case 'ul': return prefix + `\n\\begin{itemize}\n${childContent}\\end{itemize}\n` + suffix;
         case 'ol': return prefix + `\n\\begin{enumerate}\n${childContent}\\end{enumerate}\n` + suffix;
         case 'li': {
@@ -1366,6 +1407,7 @@ export {
   unescapeLatex,
   fetchWithTimeout,
   readJSONSafe,
+  latexToBlocks,
   latexToHtml,
   htmlToLatex,
   summarizeLatexLog,

@@ -3,7 +3,6 @@ import fc from 'fast-check';
 import { writeFile } from 'node:fs/promises';
 import { blockExternalRequests } from '../../support/documentJourney.js';
 import {
-  ALLOWED_BLOCKED,
   SAMPLE,
   caretAfter,
   caretOf,
@@ -26,7 +25,7 @@ const blockedByPage = new WeakMap();
 test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
   blockedByPage.set(page, await blockExternalRequests(page, context, baseURL));
   await page.goto(new URL('?mode=document', baseURL).href);
-  await expect(page).toHaveTitle('Modern LaTex');
+  await expect(page).toHaveTitle('Texure');
   await expect(page.getByRole('button', { name: 'File menu' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Split', exact: true })).toBeVisible();
   await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
@@ -43,7 +42,7 @@ test.afterEach(async ({ page }, testInfo) => {
   await testInfo.attach('blocked-requests', { body, contentType: 'application/json' });
   await writeFile(testInfo.outputPath('blocked-requests.json'), body);
   await page.screenshot({ path: testInfo.outputPath('result.png'), fullPage: true });
-  expect(blocked.filter((url) => !ALLOWED_BLOCKED.has(url))).toEqual([]);
+  expect(blocked).toEqual([]);
 });
 
 test('code block keeps a multiline paste in its textarea', async ({ page }) => {

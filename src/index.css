@@ -1,4 +1,11 @@
-@import url('https://fonts.googleapis.com/css2?family=Source+Code+Pro:ital,wght@0,400;0,700;1,400;1,700&family=Source+Serif+Pro:ital,wght@0,400;0,700;1,400;1,700&display=swap');
+@import '@fontsource/source-code-pro/400.css';
+@import '@fontsource/source-code-pro/400-italic.css';
+@import '@fontsource/source-code-pro/700.css';
+@import '@fontsource/source-code-pro/700-italic.css';
+@import '@fontsource/source-serif-pro/400.css';
+@import '@fontsource/source-serif-pro/400-italic.css';
+@import '@fontsource/source-serif-pro/700.css';
+@import '@fontsource/source-serif-pro/700-italic.css';
 
 @import './lib/multicols.css';
 
@@ -300,4 +307,21 @@
   line-height: 1;
   cursor: pointer;
   color: #1d4ed8;
+}
+
+.latex-render-visual-editor .texure-remote-image input {
+  max-width: 100%;
+  padding: 0.25em 0.75em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px dashed #94a3b8;
+  border-radius: 0.375rem;
+  background: #f8fafc;
+  color: #334155;
+  font: 0.875rem/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.latex-render-visual-editor .texure-remote-image input:focus-visible {
+  outline: 2px solid #2563eb;
 }

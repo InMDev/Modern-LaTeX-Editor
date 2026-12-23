@@ -1,9 +1,5 @@
 import { expect } from '@playwright/test';
 
-export const ALLOWED_BLOCKED = new Set([
-  'https://fonts.googleapis.com/css2?family=Source+Code+Pro:ital,wght@0,400;0,700;1,400;1,700&family=Source+Serif+Pro:ital,wght@0,400;0,700;1,400;1,700&display=swap',
-]);
-
 export const SAMPLE = 'Insert sample paragraph.';
 export const doc = (body) => `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`;
 

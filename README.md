@@ -64,6 +64,12 @@ When the visual editor encounters a custom command or environment, it shows a so
 
 Comments appear as gray fields and keep their place. Image options that the image controls cannot set, such as `width=0.5\textwidth` or `trim`, stay as written until you resize or rotate the image.
 
+## Images from other servers
+
+Loading an image tells its server that someone has the document open. An image whose address is on another server therefore appears as a button that names the server, such as **Load image from tracker.example**. Nothing is requested until you click it or press Enter on it. This also holds for text that you paste or drop on the page. Loading an image does not change the LaTeX.
+
+Texure remembers each address you load until you close or reload the page. An address that you type under **Insert → Image** loads at once. Images in the project, imported images and `data:` images always show.
+
 The editor recognizes ordinary LaTeX control words with braced or optional arguments and named environments. For TeX with custom category codes or macros with unbraced, delimited parameters, use Source view.
 
 ## Slash commands
@@ -146,13 +152,11 @@ The picker connects the database to the root document and uses `plain` for new B
 
 ## Export a PDF
 
-In the project workspace, choose **Preview PDF**, then **Download PDF**. In either editor, **File → Export PDF** compiles and downloads in one step. By default, BusyTeX runs pdfLaTeX in a browser worker and does not send your LaTeX source to a compiler service. If you saved a different compiler choice, open Settings in the File menu and select In-Browser WASM.
+In the project workspace, choose **Preview PDF**, then **Download PDF**. In either editor, **File → Export PDF** compiles and downloads in one step. BusyTeX runs pdfLaTeX in a browser worker and does not send your LaTeX source to a compiler service.
 
 The first export downloads about 227 MiB of compiler files and TeX Live Recommended data. The browser compiler disables shell escape. Project mode passes project files to the compiler and runs BibTeX when the document requests a bibliography. Single-document export compiles the current TeX source. If LaTeX reports a missing package or another error, the project workspace shows the compiler log beside the editor. In the single-document editor, choose **File → Settings → Show logs**.
 
 A project reaches LaTeX as you wrote it, with a few additions for the build only. A package such as `tikz`, `multicol` or `listings` loads when a file uses it and nothing else loads it. Text without `\documentclass` gets an `article` document around it. `minted` needs a program that a browser cannot run, so Texure supplies a replacement that prints the code without colors. A `minted.sty` beside your root file takes its place.
-
-The [bundled local compiler helper](scripts/local-compiler.js) listens on all interfaces, accepts requests without authentication, and runs TeX without a sandbox. Do not start it until you restrict access and sandbox it. BusyTeX does not need it.
 
 <p align="center">
   <img src="docs/screenshots/demo2.png" alt="Texure toolbar and visual editor" width="800" />
@@ -165,6 +169,10 @@ In the single-document editor, choose **File → Settings → Show logs** to com
 ## Export accessible HTML
 
 In the single-document editor, choose **File → Export accessible HTML** to download a standalone reading copy with heading links, selectable code and native MathML. Spreadsheet cells become table cells, footnote links lead to endnotes with return links, and custom LaTeX stays visible as source. Imported images travel with the file. Remote image URLs become links and unresolved file paths are shown as text, so opening the export makes no network requests.
+
+## Network access
+
+Opening, editing and exporting use only files from the site that serves Texure, including the fonts. A content security policy in the page makes the browser block other connections and injected scripts, in the dev server too. Images are the exception: the policy lets them load from any web address, because it cannot wait for a click. The policy does not cover the compiler worker, because a worker takes its policy from response headers and GitHub Pages cannot set them. `scripts/csp.js` writes the policy, and a build with sharing on also allows HTTPS services and HTTP on `localhost` and `127.0.0.1`.
 
 ## Share a document or project
 
@@ -182,15 +190,17 @@ Enter `http://127.0.0.1:8787` as the sharing service URL. For cross-device acces
 
 The service stores source and assets in SQLite. Anyone holding a link can read its contents, and a room link also grants edit access. Use a trusted host and restrict access to the service when sharing private documents. The relay accepts up to 512 shares, with an 8 MiB limit per share. Back up the SQLite database using a consistent SQLite backup. GitHub Pages hosts the editor frontend. Sharing across devices requires a running relay reachable by each participant.
 
-## Optional development proxy
+## Optional remote compiler
 
-To enable the RTeX fallback for Remote Server mode, start the development server with `VITE_ENABLE_RTEX` set in the environment:
+The remote compiler is turned off by default. It sends the whole document to latexonline.cc in a URL. To turn it on, start the development server with `VITE_ENABLE_REMOTE_COMPILER` set in the environment, then choose **File → Settings → Remote Server** in the single-document editor:
 
 ```bash
-VITE_ENABLE_RTEX=true npm run dev
+VITE_ENABLE_REMOTE_COMPILER=true npm run dev
 ```
 
-Vite reads `.env.local` for client configuration, but the proxy reads the process environment. GitHub Pages cannot run the proxy. The BusyTeX integration does not use `VITE_USE_WASM_LATEX` or `VITE_WASM_LATEX_MODULE`.
+Add `VITE_ENABLE_RTEX=true` to try rtex.probably.rocks when latexonline.cc fails. It has no effect on its own.
+
+You can also set these variables in `.env.local`. Only the development server can forward documents, so leave them off when you build a site to host. The Pages build has no proxy and never offers the remote compiler. The BusyTeX integration does not use `VITE_USE_WASM_LATEX` or `VITE_WASM_LATEX_MODULE`.
 
 ## Test changes
 
@@ -205,7 +215,7 @@ npm run verify:pages
 npm run test:pages
 ```
 
-`npm run test:e2e` starts Vite on `127.0.0.1:4175` and tests the editor and PDF export. Set `TEXURE_VERIFY_PORT` if that port is in use. `npm run test:pages` starts a separate local server and compiles PDFs from the Pages build. The browser tests use fresh browser contexts. They restrict requests to other servers, but they do not replace a network firewall. The Pages tests also verify that bundled KaTeX renders equations without a CDN.
+`npm run test:e2e` starts Vite on `127.0.0.1:4175` and tests the editor and PDF export. Set `TEXURE_VERIFY_PORT` if that port is in use. `npm run test:pages` starts a separate local server and compiles PDFs from the Pages build. The browser tests use fresh browser contexts. They restrict requests to other servers, but they do not replace a network firewall. The Pages tests also verify that bundled KaTeX renders equations without a CDN. `policy.e2e.js` runs in both suites and checks that the page contacts no other server and that its policy blocks a connection and an injected script.
 
 Save any screenshots and traces you want to keep before rerunning the tests. The editor tests replace `test-results/`, and the Pages tests replace `test-results-pages/`.
 
@@ -259,3 +269,5 @@ Open a pull request for code changes. When reporting a bug, include the steps to
 Texure uses AGPL-3.0. See [LICENSE](LICENSE).
 
 The browser compiler includes TeXlyre BusyTeX 1.4.1 and TeX Live 2026. See the [compiler notices](public/THIRD-PARTY-COMPILER.txt) for component licenses and source links. For compiler build details, see `versions.txt` next to the generated BusyTeX files.
+
+The editor includes Source Serif Pro and Source Code Pro under the [SIL Open Font License](public/SOURCE-FONTS-LICENSE.txt).

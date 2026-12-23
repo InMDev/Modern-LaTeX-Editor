@@ -106,7 +106,7 @@ test.use({ viewport: { width: 1920, height: 900 } });
 test.beforeEach(async ({ page, context, baseURL }) => {
   blockedRequests.set(page, await blockExternalRequests(page, context, baseURL));
   await page.goto(new URL('?mode=document', baseURL).href);
-  await expect(page).toHaveTitle('Modern LaTex');
+  await expect(page).toHaveTitle('Texure');
   await expect(editor(page)).toBeVisible();
   await expectRibbon(page);
 });

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { enter, observe, share, withService } from '../../support/sharingJourney.js';
 import { inspectPdf, pdfLines } from '../../support/pdf.js';
@@ -50,11 +50,11 @@ test('a live-room bibliography edit reaches a native PDF with an included chapte
       await reader.getByRole('button', { name: 'Preview PDF' }).click();
       const preview = reader.locator('iframe[title="Shared project PDF"]');
       await expect(preview).toHaveAttribute('src', /^blob:/, { timeout: 120_000 });
-      const bytes = Buffer.from(await preview.evaluate(async iframe => {
-        const response = await fetch(iframe.src);
-        return Array.from(new Uint8Array(await response.arrayBuffer()));
-      }));
-      await writeFile(info.outputPath('shared-project.pdf'), bytes);
+      const saved = reader.waitForEvent('download');
+      await preview.evaluate(iframe => Object.assign(document.createElement('a'), { href: iframe.src, download: 'shared-project.pdf' }).click());
+      const pdf = info.outputPath('shared-project.pdf');
+      await (await saved).saveAs(pdf);
+      const bytes = await readFile(pdf);
       expect(inspectPdf(bytes)).toMatchObject({ header: '%PDF-', hasEof: true, hasPage: true });
       const lines = pdfLines(bytes).map(line => line.text);
       await writeFile(info.outputPath('pdf-text.json'), JSON.stringify(lines));

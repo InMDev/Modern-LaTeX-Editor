@@ -3,7 +3,6 @@ import { writeFile } from 'node:fs/promises';
 import { blockExternalRequests } from '../../support/documentJourney.js';
 import { MATH_GROUPS } from '../../../src/constants/math.js';
 
-const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Source+Code+Pro:ital,wght@0,400;0,700;1,400;1,700&family=Source+Serif+Pro:ital,wght@0,400;0,700;1,400;1,700&display=swap';
 const doc = (body) => `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`;
 const editor = (page) => page.locator('.latex-render-visual-editor[contenteditable="true"]');
 const source = (page) => page.getByRole('textbox', { name: 'LaTeX source' });
@@ -84,7 +83,7 @@ test.use({ viewport: { width: 1920, height: 900 } });
 test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
   blockedByPage.set(page, await blockExternalRequests(page, context, baseURL));
   await page.goto(new URL('?mode=document', baseURL).href);
-  await expect(page).toHaveTitle('Modern LaTex');
+  await expect(page).toHaveTitle('Texure');
   await expect(button(page, 'File menu')).toBeVisible();
   await expect(button(page, 'Split')).toBeVisible();
   await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
@@ -98,7 +97,7 @@ test.afterEach(async ({ page }, testInfo) => {
   const body = Buffer.from(JSON.stringify(blocked, null, 2));
   await testInfo.attach('blocked-requests', { body, contentType: 'application/json' });
   await writeFile(testInfo.outputPath('blocked-requests.json'), body);
-  expect(blocked.filter((url) => url !== FONT_CSS)).toEqual([]);
+  expect(blocked).toEqual([]);
 });
 
 test('display equation keeps its caret across every palette group and commits once', async ({ page }, testInfo) => {

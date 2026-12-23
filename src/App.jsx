@@ -11,7 +11,7 @@ import { absorb, amend, createHistory, joinRootChanges, placeOfChange, record, r
 import { useHistoryKeys } from './features/source/useHistoryKeys';
 import { formatBlocks, rangeSelectsBlockContent } from './lib/formatList';
 import { codeBlockToDelete, moveAcrossCodeBlock } from './lib/codeBlockEditing';
-import { ENABLE_SHARING, ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
+import { ENABLE_REMOTE_COMPILER, ENABLE_SHARING, ENABLE_VISUAL_TOPBAR, FEATURE_FLAGS } from './constants/flags';
 import {
   Code, Download, Image as ImageIcon, X, FileUp, Save, ImagePlus, FileCode2, FolderOpen, BookMarked, RotateCw, Settings, History, Search
 } from 'lucide-react';
@@ -33,6 +33,7 @@ import {
   readJSONSafe,
   splitLatexDocument,
   replaceDocumentBody,
+  latexToBlocks,
   latexToHtml,
   tikzImage,
   buildCodeBlockHtml,
@@ -45,7 +46,8 @@ import {
 } from './lib/latex';
 import { accessibleHtml } from './lib/accessibleHtml';
 import { compileLatexInBrowser } from './lib/browserCompiler';
-import { sanitizeEditorHtml, maybeSanitizeEditorHtml } from './lib/sanitize';
+import { REMOTE_IMAGE, allowImage, restoreStoredImages, sanitizeEditorHtml, maybeSanitizeEditorHtml, storedImage } from './lib/sanitize';
+import { drawPage } from './lib/pageDraw';
 import { putImageFile, getImageRecord } from './lib/idb';
 import { inferRequiredPackages, ensureUsePackagesInPreamble, ensureListingPreamble } from './lib/preamble';
 import { pickTexFile, writeFileText, isOpenFilePickerSupported } from './lib/fsAccess';
@@ -78,6 +80,7 @@ const describeBrowserProgress = (p) => {
 };
 const ENABLE_PDF_VIEW = false;
 const SHOW_STATUS_BUTTON = false;
+const DRAG_TYPE = 'application/x-texure-visual';
 const LITERAL_TEXT_FIELDS = '.texure-codeblock textarea, .texure-table textarea';
 
 export default function LiveLatexEditor() {
@@ -122,7 +125,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
   const [showRuler, setShowRuler] = useState(() => {
     try { return localStorage.getItem('texure.ruler') !== 'false'; } catch { return true; }
   });
-  const [htmlContent, setHtmlContent] = useState("");
+  const [pageDraws, setPageDraws] = useState(0);
   const [sourceToolsOpen, setSourceToolsOpen] = useState(false);
   const sourceToolsTrigger = useRef(null);
   function showSource() {
@@ -151,6 +154,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
   const visualScrollRef = useRef(null);
   // The visual page and the source that it shows, whichever of the two was written from the other.
   const lastVisualSync = useRef({ root: null, latex: null });
+  const drawing = useRef(null);
   const texureImageUrlCache = useRef(new Map());
   const savedSelectionRef = useRef(null);
   const inlineCodeArmedRef = useRef(false);
@@ -190,16 +194,18 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
   const [selectedImageKey, setSelectedImageKey] = useState('');
   const selectedImageElRef = useRef(null);
   const pendingImageDragCleanupRef = useRef(null);
+  const visualDrag = useRef(null);
   const [imageOverlayTick, setImageOverlayTick] = useState(0);
   const [imageOverlayRect, setImageOverlayRect] = useState(null);
   const lintTimer = useRef(null);
   const lintReqId = useRef(0);
-  const { compilerMode: preferredCompiler, selectCompilerMode, localCompilerUrl, changeLocalCompilerUrl } = useCompilerPreferences();
+  const { compilerMode: preferredCompiler, selectCompilerMode } = useCompilerPreferences();
   // Projects only build in the browser, so a chapter is never sent to a compiler service saved in the preferences.
-  const compilerMode = projectFile ? 'wasm' : preferredCompiler;
+  // Without the remote compiler this is a constant, so the build drops the code that contacts one.
+  const compilerMode = !ENABLE_REMOTE_COMPILER || projectFile ? 'wasm' : preferredCompiler;
   const diagnosticItems = React.useMemo(() =>
     logSource?.original === latexCode && logSource.mode === compilerMode
-      ? compilerDiagnostics(logText, latexCode, logSource.compiled, logSource.root) : [],
+      ? compilerDiagnostics(logText, latexCode, logSource.compiled) : [],
   [logText, latexCode, logSource, compilerMode]);
 
   const lastBrowserCompileRef = useRef(null);
@@ -222,6 +228,12 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
   const pdfReqIdRef = useRef(0);
   const pdfDebounceRef = useRef(null);
 
+  const showPage = (root, source) => {
+    if (!root) return;
+    drawing.current = drawPage(root, latexToBlocks(source), drawing.current, numberFootnotes);
+    if (drawing.current.changed) setPageDraws(draws => draws + 1);
+  };
+
   const applyDocument = (doc) => {
     setSelectionRequest(null);
     savedSelectionRef.current = null;
@@ -231,12 +243,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     setDocName(doc.name);
     setActiveFileHandle(null);
     setActiveFilePath('');
-    const html = sanitizeEditorHtml(latexToHtml(doc.source));
-    setHtmlContent(html);
-    if (visualEditorRef.current) {
-      visualEditorRef.current.innerHTML = html;
-      numberFootnotes(visualEditorRef.current);
-    }
+    showPage(visualEditorRef.current, doc.source);
     Object.assign(historyRef.current, createHistory(doc.source));
     settleHistory(visualEditorRef.current, doc.source);
     clearImageSelection();
@@ -317,15 +324,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     // visual surface remains mounted and its source has not changed externally.
     if (root && root === previous.root && root === historyRef.current.root && previous.latex === latexCode) return;
     lastVisualSync.current = { root, latex: latexCode };
-    const newHtml = sanitizeEditorHtml(latexToHtml(latexCode));
-    if (!root || root.innerHTML !== newHtml) {
-      setHtmlContent(newHtml);
-      // Write once so a code field focused during a source rebuild keeps its caret.
-      if (root) {
-        root.innerHTML = newHtml;
-        numberFootnotes(root);
-      }
-    }
+    showPage(root, latexCode);
     settleHistory(root, latexCode);
     syncVisualFormatting();
   }, [latexCode, activeTab, splitPreviewMode]);
@@ -474,9 +473,11 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
   // Local image URLs, draggable flags and transform styles are derived from
   // data attributes and re-resolved asynchronously, so they are not part of an edit.
   // Neither is markup that the browser leaves behind and a page drawn again does not have.
+  // An image on another server is the same content before and after it is loaded.
   const visualHistoryKey = (html) => {
     const template = document.createElement('template');
     template.innerHTML = html;
+    restoreStoredImages(template.content);
     for (const el of template.content.querySelectorAll('[style]')) {
       const style = Array.from(el.style, name => name + ':' + el.style.getPropertyValue(name)).sort().join(';');
       if (style) el.setAttribute('style', style);
@@ -506,6 +507,30 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
   const rebaseVisualHistory = (root) => {
     const h = historyRef.current;
     if (h.root === root && h.now.html !== null && sameVisualContent(root.innerHTML, h.now.html)) h.now.html = root.innerHTML;
+  };
+
+  const showAllowedImages = (root) => {
+    for (const placeholder of root.querySelectorAll(REMOTE_IMAGE)) {
+      const template = document.createElement('template');
+      template.innerHTML = sanitizeEditorHtml(placeholder.outerHTML);
+      if (!template.content.querySelector(REMOTE_IMAGE)) placeholder.replaceWith(template.content);
+    }
+  };
+
+  // The document stays the same, so this is neither an edit nor a step in the history.
+  const loadRemoteImage = (placeholder) => {
+    const root = visualEditorRef.current;
+    const h = historyRef.current;
+    const recorded = h.root === root && h.now.html !== null && sameVisualContent(root.innerHTML, h.now.html);
+    const parent = placeholder.parentNode;
+    const next = placeholder.nextSibling;
+    allowImage(storedImage(placeholder).getAttribute('src'));
+    showAllowedImages(root);
+    for (const img of root.querySelectorAll('img')) applyImageTransformToDom(img);
+    if (recorded) h.now.html = root.innerHTML;
+    // The button that had the focus is gone.
+    root.focus({ preventScroll: true });
+    window.getSelection().collapse(parent, next ? Array.from(parent.childNodes).indexOf(next) : parent.childNodes.length);
   };
 
   const hydrateRestoredImages = (root) => {
@@ -570,17 +595,6 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     const source = latexCodeRef.current;
     const next = source.slice(0, start) + text + source.slice(end);
     if (next === source) return;
-    // A controlled textarea assignment moves its caret to the end. Splice the same range in display coordinates first.
-    const input = sourcePaneRef.current?.querySelector('textarea[aria-label="LaTeX source"]');
-    if (input) {
-      const displayStart = source.slice(0, start).replace(/\r\n/g, '\n').length;
-      const displayEnd = displayStart + source.slice(start, end).replace(/\r\n/g, '\n').length;
-      const direction = input.selectionDirection;
-      input.setRangeText(text.replace(/\r\n?/g, '\n'), displayStart, displayEnd, 'preserve');
-      if (direction === 'backward') input.setSelectionRange(input.selectionStart, input.selectionEnd, direction);
-      // React compares the next edit with the last value it saw being set, and setRangeText bypasses that.
-      input.value = input.value;
-    }
     recordSourceEdit({ source: next }, gesture);
     lastVisualSync.current.latex = next;
     latexCodeRef.current = next;
@@ -713,6 +727,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
       clearImageSelection();
       if (root && entry.html !== null) {
         root.innerHTML = entry.html;
+        showAllowedImages(root);
         for (const block of root.querySelectorAll('.texure-codeblock')) {
           const textarea = block.querySelector('textarea');
           const encoded = block.getAttribute('data-texure-code');
@@ -987,7 +1002,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     try {
       if (!e || !e.key) return;
       const target = e.target;
-      if (target.matches('input.texure-footnote')) return;
+      if (target.matches('input.texure-footnote') || target.closest(REMOTE_IMAGE)) return;
       if (slashMenu && target === e.currentTarget) {
         const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229;
         if (plain && slashOpen && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -1774,18 +1789,25 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     } catch { /* ignore */ }
   };
 
-  const copyWithFootnotes = (event) => {
-    // Native rich-text copy drops form controls, including the footnote and its source.
+  // The browser drops form controls from what it copies or drags, including footnotes and images that are not loaded.
+  // Returns the selected range when it holds one and the data was written here.
+  const writeSelectionWithControls = (transfer, root) => {
     const selection = window.getSelection();
-    if (event.target.matches('input, textarea, select') ||
-        !event.clipboardData || !selection?.rangeCount || selection.isCollapsed) return;
+    if (!transfer || !selection?.rangeCount || selection.isCollapsed) return null;
     const range = selection.getRangeAt(0);
-    if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
+    if (!root.contains(range.commonAncestorContainer)) return null;
     const contents = document.createElement('div');
     contents.append(range.cloneContents());
-    if (!contents.querySelector('input.texure-footnote')) return;
-    event.clipboardData.setData('text/html', contents.innerHTML);
-    event.clipboardData.setData('text/plain', htmlToLatex(contents));
+    if (!contents.querySelector(`input.texure-footnote, ${REMOTE_IMAGE}`)) return null;
+    transfer.setData('text/html', contents.innerHTML);
+    transfer.setData('text/plain', htmlToLatex(contents));
+    return range;
+  };
+
+  const copyWithControls = (event) => {
+    if (event.target.matches('input, textarea, select')) return;
+    const range = writeSelectionWithControls(event.clipboardData, event.currentTarget);
+    if (!range) return;
     event.preventDefault();
     if (event.type === 'cut') {
       range.deleteContents();
@@ -1793,11 +1815,11 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     }
   };
 
-  const handleVisualPaste = (e) => {
+  const handleVisualPaste = (e, transfer = e.clipboardData) => {
     try {
-      if (e.target.matches('textarea,input,select')) return;
-      const html = e.clipboardData?.getData('text/html');
-      const text = e.clipboardData?.getData('text/plain');
+      if (e.target.matches?.('textarea,input,select')) return;
+      const html = transfer?.getData('text/html');
+      const text = transfer?.getData('text/plain');
       if (!html && !text) return;
       e.preventDefault();
       ensureVisualEditorSelection();
@@ -1866,6 +1888,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     } else if (command === 'insertImage') {
       const url = String(value ?? '').trim();
       if (url) {
+        allowImage(url);
         const safeUrl = url.replace(/"/g, '&quot;');
         const html = `<img src="${safeUrl}" alt="" style="max-width:100%" />`;
         changed = insertHtmlAtSelection(`${html}<p><br></p>`) || appendHtmlToVisualEditorEnd(`${html}<p><br></p>`);
@@ -1987,7 +2010,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     if (!img || img.closest('.texure-tikz')) return;
     // Options that the image controls cannot represent stay as written. Show their width when CSS has an equivalent.
     const written = img.getAttribute('data-texure-img-options');
-    if (written !== null) {
+    if (written !== null && !img.matches('[data-texure-img-width], [data-texure-img-angle]')) {
       const [, fraction, line, length] = /(?:^|,)\s*width\s*=\s*(?:(\d*\.?\d*)\s*\\((?:text|column|line)width)|(\d*\.?\d+\s*(?:cm|mm|in|pt|em|ex)))\s*(?:,|$)/.exec(written) || [];
       img.style.maxWidth = '100%';
       img.style.width = line ? `${Number(fraction || 1) * 100}%` : (length || '').replace(/\s/g, '');
@@ -2203,7 +2226,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     for (const img of Array.from(root.querySelectorAll('img'))) {
       applyImageTransformToDom(img);
     }
-  }, [htmlContent, activeTab, splitPreviewMode]);
+  }, [pageDraws, activeTab, splitPreviewMode]);
 
   useEffect(() => {
     if (!selectedImageKey) return;
@@ -2228,7 +2251,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
       setImageOverlayTick((t) => t + 1);
       updateImageOverlay();
     }
-  }, [htmlContent, selectedImageKey, activeTab, splitPreviewMode]);
+  }, [pageDraws, selectedImageKey, activeTab, splitPreviewMode]);
 
   const insertTexureImagesFromFiles = async (files) => {
     const imageFiles = Array.from(files || []).filter((f) => f && String(f.type || '').startsWith('image/'));
@@ -2257,6 +2280,36 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     resolveTexureImages();
   };
 
+  const handleVisualDragStart = (e) => {
+    const drag = { key: String(Math.random()) };
+    if (window.getSelection().containsNode(e.target, true)) drag.range = writeSelectionWithControls(e.dataTransfer, e.currentTarget);
+    visualDrag.current = drag;
+    e.dataTransfer.setData(DRAG_TYPE, drag.key);
+  };
+
+  // The browser moves content within the page. It would also insert markup from another page as it is, and load the
+  // images in it, so that goes through the same steps as a paste. So does a selection whose controls it would lose.
+  const dropHtml = (e) => {
+    const drag = visualDrag.current;
+    const own = drag && e.dataTransfer.getData(DRAG_TYPE) === drag.key;
+    if (!e.dataTransfer.getData('text/html') || (own && !drag.range) || e.target.matches?.('textarea,input,select')) return;
+    e.preventDefault();
+    const { clientX: x, clientY: y } = e;
+    const at = document.caretPositionFromPoint?.(x, y);
+    const range = at ? new Range() : document.caretRangeFromPoint?.(x, y);
+    if (!range) return;
+    if (at) range.setStart(at.offsetNode, at.offset);
+    if (own) {
+      if (drag.range.isPointInRange(range.startContainer, range.startOffset)) return;
+      if (!e.altKey && !e.ctrlKey) drag.range.deleteContents();
+    }
+    visualEditorRef.current.focus();
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    handleVisualPaste(e, e.dataTransfer);
+  };
+
   const handleVisualDragOver = (e) => {
     const types = Array.from(e.dataTransfer?.types || []);
     if (types.includes('Files')) e.preventDefault();
@@ -2265,10 +2318,12 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
   const handleVisualDrop = async (e) => {
     try {
       const files = e.dataTransfer?.files;
-      if (!files || files.length === 0) return;
       const isImage = (f) => String(f.type || '').startsWith('image/');
       // A project imports other files that come along, and the images with them.
-      if (projectFile ? !Array.from(files).every(isImage) : !Array.from(files).some(isImage)) return;
+      if (!files?.length || (projectFile ? !Array.from(files).every(isImage) : !Array.from(files).some(isImage))) {
+        dropHtml(e);
+        return;
+      }
       e.preventDefault();
       await insertTexureImagesFromFiles(files);
     } catch (err) {
@@ -2287,6 +2342,12 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
       if (tikz) {
         tikz.querySelector('input')?.focus();
         openDiagram(tikz);
+        return;
+      }
+      const remote = e.target.closest(REMOTE_IMAGE);
+      if (remote) {
+        clearImageSelection();
+        loadRemoteImage(remote);
         return;
       }
       if (e.target.matches('input.texure-footnote')) {
@@ -2729,7 +2790,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
       if (!isCurrentSource()) return;
       setCompileStatus(ok ? 'success' : 'error');
       setCompileSummary(summary);
-      setLogSource({ original: latexCodeRef.current, compiled: source, root: 'main.tex', mode: 'wasm' });
+      setLogSource({ original: latexCodeRef.current, compiled: source, mode: 'wasm' });
       setLogText(log);
     };
     try {
@@ -2768,45 +2829,13 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     }
 
     const recordLog = (text) => {
-      setLogSource({ original: code, compiled: code, root: compilerMode === 'local' ? 'document.tex' : 'main.tex', mode: compilerMode });
+      setLogSource({ original: code, compiled: code, mode: compilerMode });
       setLogText(text);
     };
-    if (compilerMode === 'local') {
-      try {
-        const url = localCompilerUrl || 'http://localhost:5001';
-        const cleanUrl = url.endsWith('/compile') || url.endsWith('/api/v2') ? url : `${url.replace(/\/+$/, '')}/compile`;
-        const r = await fetchWithTimeout(cleanUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code })
-        }, 12000);
-        const data = await readJSONSafe(r);
-        if (currentId !== lintReqId.current) return; // stale response
-
-        if (r.ok && data?.status === 'success') {
-          setCompileStatus('success');
-          setCompileSummary('Compiled successfully');
-          recordLog(data.log || 'Compiled successfully. No errors reported by local compiler.');
-        } else {
-          setCompileStatus('error');
-          const log = data?.log || data?.error || data?.message || (typeof data === 'string' ? data : '') || 'Local compiler did not return details.';
-          const summary = summarizeLatexLog(log) || 'Compilation failed';
-          setCompileSummary(summary);
-          recordLog(log || 'Unknown error.');
-        }
-      } catch (e) {
-        if (currentId !== lintReqId.current) return;
-        setCompileStatus('error');
-        setCompileSummary('Local compiler offline');
-        recordLog(`Failed to contact local compiler at ${localCompilerUrl}.\n\nEnsure a secured local compiler helper is running. The bundled scripts/local-compiler.js is not sandboxed and must not be run without restricting and securing it.\n\nError details: ${String(e)}`);
-      }
-      return;
-    }
-
     if (!ENABLE_RTEX) {
       setCompileStatus('idle');
       setCompileSummary('Diagnostics unavailable');
-      recordLog('Compiler diagnostics are disabled or unavailable.\n\nTo enable diagnostics, you can:\n1. Choose "In-Browser WASM" in File -> Settings, then click Show logs to compile in your browser.\n2. Choose "Local Compiler" in File -> Settings and use a secured local compiler helper.\n3. Enable VITE_ENABLE_RTEX in your .env.local configuration file.');
+      recordLog('Compiler diagnostics are disabled or unavailable.\n\nTo enable diagnostics, you can:\n1. Choose "In-Browser WASM" in File -> Settings, then click Show logs to compile in your browser.\n2. Start the development server with VITE_ENABLE_RTEX=true in the environment.');
       return;
     }
     try {
@@ -2868,7 +2897,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     if (compilerMode === 'wasm') {
       const last = lastBrowserCompileRef.current;
       if (last && last.source === normalizeLatexForPdf(latexCode)) {
-        setLogSource({ original: latexCode, compiled: last.source, root: 'main.tex', mode: 'wasm' });
+        setLogSource({ original: latexCode, compiled: last.source, mode: 'wasm' });
         setLogText(last.log);
         return;
       }
@@ -2951,31 +2980,6 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
       return compileInBrowserAndRecord(code, { shouldRun });
     }
 
-    if (compilerMode === 'local') {
-      const url = localCompilerUrl || 'http://localhost:5001';
-      const cleanUrl = url.endsWith('/compile') || url.endsWith('/api/v2') ? url : `${url.replace(/\/+$/, '')}/compile`;
-      let r;
-      try {
-        r = await fetchWithTimeout(
-          cleanUrl,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code }),
-          },
-          timeoutMs
-        );
-      } catch (e) {
-        throw new Error(`Failed to contact local compiler at ${url}.\n\nEnsure a secured local compiler helper is running. The bundled scripts/local-compiler.js is not sandboxed and must not be run without restricting and securing it.\n\nError details: ${String(e)}`);
-      }
-      const data = await readJSONSafe(r);
-      if (data?.status === 'success' && data?.result) {
-        return { blob: base64ToPdfBlob(data.result), log: data?.log || '' };
-      }
-      const log = data?.log || data?.error || data?.message || 'Local compiler returned an error.';
-      throw new Error(`Local compiler failed:\n\n${log}`);
-    }
-
     // Attempt 1: latexonline.cc via proxy
     let latexonlineLog = '';
     try {
@@ -2997,7 +3001,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
     if (!ENABLE_RTEX) {
       throw new Error(
         latexonlineLog ||
-          'latexonline.cc failed and fallback compiler (RTeX) is disabled. You can choose the in-browser or local compiler in File -> Settings, or enable VITE_ENABLE_RTEX.'
+          'latexonline.cc failed and fallback compiler (RTeX) is disabled. You can choose the in-browser compiler in File -> Settings, or enable VITE_ENABLE_RTEX.'
       );
     }
 
@@ -3144,7 +3148,7 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
       if (compilerMode !== 'wasm') {
         setCompileStatus('error');
         setCompileSummary(summarizeLatexLog(String(e?.message || '')) || 'Compilation failed');
-        setLogSource({ original: latexCode, compiled: exportLatex, root: compilerMode === 'local' ? 'document.tex' : 'main.tex', mode: compilerMode });
+        setLogSource({ original: latexCode, compiled: exportLatex, mode: compilerMode });
         setLogText(String(e?.message || e || 'PDF export failed.'));
       }
       setLogOpen(true);
@@ -3478,9 +3482,10 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
                   onKeyDown={handleVisualKeyDown}
                   onKeyUp={handleVisualSelectionChange}
                   onMouseUp={handleVisualSelectionChange}
-                  onCopy={copyWithFootnotes}
-                  onCut={copyWithFootnotes}
+                  onCopy={copyWithControls}
+                  onCut={copyWithControls}
                   onPaste={handleVisualPaste}
+                  onDragStart={handleVisualDragStart}
                   onDragOver={handleVisualDragOver}
                   onDrop={handleVisualDrop}
                   style={{ outline: 'none', transform: `scale(${visualZoom})`, transformOrigin: 'top center' }}
@@ -3714,8 +3719,6 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
       <CompilerSettingsDialog
         compilerMode={compilerMode}
         onSelectCompilerMode={selectCompilerMode}
-        localCompilerUrl={localCompilerUrl}
-        onLocalCompilerUrlChange={changeLocalCompilerUrl}
         autosaveEnabled={Boolean(documents.workspace?.enabled)}
         autosaveDisabled={!documents.workspace || documentBusy || Boolean(documents.problem)}
         autosaveProblem={documents.problem}

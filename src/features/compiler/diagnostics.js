@@ -53,7 +53,7 @@ const linesIn = source => source.split(/\r\n?|\n/);
 
 // PDF preparation may insert package directives. Only navigate to lines we can
 // identify in the user's source; generated lines still appear in the log.
-export function compilerDiagnostics(log, source, compiled = source, rootFile = 'main.tex') {
+export function compilerDiagnostics(log, source, compiled = source) {
   if (typeof log !== 'string' || !log) return [];
   const entries = logEntries(log);
   if (!entries.length) return [];
@@ -80,8 +80,7 @@ export function compilerDiagnostics(log, source, compiled = source, rootFile = '
     if (seen.has(key)) return [];
     seen.add(key);
     const path = file.replace(/^\.\//, '');
-    const ownFile = !file || path === rootFile || path === '/work/' + rootFile ||
-      (rootFile === 'document.tex' && /\/texure-compile-[^/]+\/document\.tex$/.test(path));
+    const ownFile = !file || path === 'main.tex' || path === '/work/main.tex';
     const mappedLine = ownFile && (same ? line : mapping.get(line));
     let range = null;
     if (mappedLine > 0 && mappedLine <= lines.length) {

@@ -34,7 +34,7 @@ test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
     await socket.close();
   });
   await page.goto(new URL('?mode=document', baseURL).href);
-  await expect(page).toHaveTitle('Modern LaTex');
+  await expect(page).toHaveTitle('Texure');
   await expect(page.getByRole('button', { name: 'File menu' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Split', exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'LaTeX source', exact: true })).toHaveValue(/Rich Text and Math Demo/);
@@ -253,7 +253,7 @@ test('source syntax colors match the textarea for generated documents', async ({
         ]);
         expect(await readFile(await download.path(), 'utf8')).toBe(raw);
       }
-      await input.press('ControlOrMeta+End');
+      await input.evaluate(field => field.setSelectionRange(field.value.length, field.value.length));
       await input.pressSequentially('End');
       await expect(input).toHaveValue(visible + 'End');
       await expect.poll(readLayers).toEqual(match);
@@ -279,23 +279,32 @@ test('Save downloads the edited source', async ({ page }, testInfo) => {
   await download.saveAs(testInfo.outputPath('document.tex'));
 });
 
-test('compiler settings persist after reload', async ({ page }, testInfo) => {
-  const openSettings = async () => {
+test('compiler choices saved by older versions compile in the browser and contact nobody', async ({ page }, testInfo) => {
+  test.setTimeout(5 * 60 * 1000);
+  for (const mode of ['local', 'remote']) {
+    await page.evaluate((saved) => {
+      localStorage.setItem('texure.compilerMode', saved);
+      localStorage.setItem('texure.localCompilerUrl', 'http://127.0.0.1:5001');
+    }, mode);
+    await page.reload();
     await page.getByRole('button', { name: 'File menu' }).click();
     await page.getByRole('menuitem', { name: /^Settings/ }).click();
-  };
-  await openSettings();
-  const wasm = page.getByLabel('In-Browser WASM (Experimental)');
-  const remote = page.getByRole('radio', { name: /Remote Server/ });
-  await expect(wasm).toBeChecked();
-  await remote.check();
-  await expect(remote).toBeChecked();
-  await page.screenshot({ path: testInfo.outputPath('settings-action.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
-  await page.reload();
-  await openSettings();
-  await expect(remote).toBeChecked();
-  await page.screenshot({ path: testInfo.outputPath('settings-reloaded.png'), fullPage: true });
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    await expect(settings.getByRole('region', { name: 'Compilation Engine' })).toContainText('In-Browser WASM');
+    await expect(settings.getByRole('link', { name: 'Licenses and source' })).toBeVisible();
+    await expect(settings.getByRole('radio')).toHaveCount(0);
+    await expect(settings).not.toContainText(/Remote Server|Local Compiler/);
+    await page.screenshot({ path: testInfo.outputPath(`settings-${mode}.png`), fullPage: true });
+    await settings.getByRole('button', { name: 'Done', exact: true }).click();
+
+    await page.getByRole('button', { name: 'File menu' }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 2 * 60 * 1000 }),
+      page.getByRole('menuitem', { name: /^Export PDF/ }).click(),
+    ]);
+    expect(inspectPdf(await readFile(await download.path())).text).toContain('Rich Text and Math Demo');
+  }
+  expect(blockedRequests.get(page)).toEqual([]);
 });
 
 test('insert inline code from the ribbon', async ({ page }, testInfo) => {
@@ -350,5 +359,5 @@ test('local dev exports a real PDF with default settings and no compiler service
   expect(pdf.hasPage).toBe(true);
   expect(pdf.text).toContain('Rich Text and Math Demo');
   expect(assets).toContainEqual({ path: '/browser-compiler/busytex/texlive-recommended.data', status: 200 });
-  expect(blocked.filter((url) => /\/api\/|localhost:5001|latexonline\.cc|rtex\.probably\.rocks/i.test(url))).toEqual([]);
+  expect(blocked.filter((url) => /\/api\/|latexonline\.cc|rtex\.probably\.rocks/i.test(url))).toEqual([]);
 });

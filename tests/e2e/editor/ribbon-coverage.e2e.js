@@ -2,7 +2,6 @@ import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { blockExternalRequests } from '../../support/documentJourney.js';
 import {
-  ALLOWED_BLOCKED,
   doc,
   editor,
   literal,
@@ -33,7 +32,7 @@ test.use({ viewport: { width: 1920, height: 900 } });
 test.beforeEach(async ({ page, context, baseURL }, testInfo) => {
   blockedByPage.set(page, await blockExternalRequests(page, context, baseURL));
   await page.goto(new URL('?mode=document', baseURL).href);
-  await expect(page).toHaveTitle('Modern LaTex');
+  await expect(page).toHaveTitle('Texure');
   await expect(button(page, 'File menu')).toBeVisible();
   await expect(button(page, 'Split')).toBeVisible();
   await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
@@ -46,7 +45,7 @@ test.afterEach(async ({ page }, testInfo) => {
   await testInfo.attach('blocked-requests', { body, contentType: 'application/json' });
   await writeFile(testInfo.outputPath('blocked-requests.json'), body);
   await page.screenshot({ path: testInfo.outputPath('result.png'), fullPage: true });
-  expect(blocked.filter((url) => !ALLOWED_BLOCKED.has(url))).toEqual([]);
+  expect(blocked).toEqual([]);
 });
 
 test('Home Inline Code toggles off source-loaded code and restores the original LaTeX', async ({ page }) => {

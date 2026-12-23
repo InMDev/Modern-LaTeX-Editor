@@ -168,14 +168,14 @@ it('materializes repeated image references once, preserves unrelated source byte
 it('accepts complete HTTPS and loopback links, and rejects incomplete or unsupported links and records', () => {
   const address = 'https://editor.example/path/?old=1#other';
   const id = '0123456789ABCDEFGHIJKLMNOPQRST_-';
-  for (const service of ['https://service.example/prefix', 'http://localhost:5002', 'http://127.0.0.1:5002', 'http://[::1]:5002']) {
+  for (const service of ['https://service.example/prefix', 'http://localhost:5002', 'http://127.0.0.1:5002']) {
     for (const kind of ['rooms', 'snapshots']) {
       const link = shareLocation(address, service + '/', kind, id);
       expect(new URL(link).search).toBe('?mode=shared');
       expect(parseShare(link)).toEqual({ endpoint: service + '/' + kind + '/' + id, service, live: kind === 'rooms' });
     }
   }
-  for (const invalid of ['', 'invalid', 'file:///tmp/test', 'http://remote.example', 'https://user@host.example', 'https://host.example/?x=1', 'https://host.example/#x']) {
+  for (const invalid of ['', 'invalid', 'file:///tmp/test', 'http://remote.example', 'http://[::1]:5002', 'https://user@host.example', 'https://host.example/?x=1', 'https://host.example/#x']) {
     expect(() => serviceURL(invalid)).toThrow();
   }
   expect(() => shareLocation(address, 'https://example.org', 'other', id)).toThrow();

@@ -1,6 +1,5 @@
 import { expect } from '@playwright/test';
 import { blockExternalRequests } from './documentJourney.js';
-import { ALLOWED_BLOCKED } from './wysiwygInsert.js';
 
 export function sharingOffJourneys(test) {
   test('sharing is off: no share button in either editor, and a share link contacts nobody', async ({ page, context, baseURL }) => {
@@ -21,7 +20,7 @@ export function sharingOffJourneys(test) {
     await expect(page.getByRole('heading', { name: 'Sharing is turned off' })).toBeVisible();
     await expect(page.getByRole('button')).toHaveCount(0);
     expect(requests.filter(url => new URL(url).port === '9' || /SharedWorkspace/.test(url))).toEqual([]);
-    expect(blocked.filter(url => !ALLOWED_BLOCKED.has(url))).toEqual([]);
+    expect(blocked).toEqual([]);
     await page.getByRole('link', { name: 'Open my editor' }).click();
     await expect(page.getByRole('navigation', { name: 'Project files' })).toBeVisible();
   });

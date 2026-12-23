@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { blockExternalRequests } from '../../support/documentJourney.js';
-import { ALLOWED_BLOCKED, doc, editor, literal, source } from '../../support/wysiwygInsert.js';
+import { doc, editor, literal, source } from '../../support/wysiwygInsert.js';
 
 const blocked = new WeakMap();
 const tab = (page, name) => page.getByRole('tab', { name, exact: true });
@@ -17,7 +17,7 @@ test.afterEach(async ({ page }, testInfo) => {
   const urls = blocked.get(page) || [];
   await writeFile(testInfo.outputPath('blocked-requests.json'), JSON.stringify(urls, null, 2));
   await page.screenshot({ path: testInfo.outputPath('after.png'), fullPage: true });
-  expect(urls.filter((url) => !ALLOWED_BLOCKED.has(url))).toEqual([]);
+  expect(urls).toEqual([]);
 });
 
 test('an invalid saved ribbon tab recovers Home, including after an equation and reload', async ({ page, baseURL }) => {
@@ -29,7 +29,7 @@ test('an invalid saved ribbon tab recovers Home, including after an equation and
     }
   });
   await page.goto(new URL('?mode=document', baseURL).href);
-  await expect(page).toHaveTitle('Modern LaTex');
+  await expect(page).toHaveTitle('Texure');
   await expect(button(page, 'File menu')).toBeVisible();
   await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
   await expect(editor(page)).toBeVisible();
@@ -57,7 +57,7 @@ for (const [key, name] of [['insert', 'Insert'], ['view', 'View']]) {
       localStorage.setItem('texure.ribbon.collapsed', 'false');
     }, key);
     await page.goto(new URL('?mode=document', baseURL).href);
-    await expect(page).toHaveTitle('Modern LaTex');
+    await expect(page).toHaveTitle('Texure');
     await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
     await expect(editor(page)).toBeVisible();
     await expect(tab(page, name)).toHaveAttribute('aria-selected', 'true');

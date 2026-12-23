@@ -81,6 +81,7 @@ jobs:
     timeout-minutes: 45
     env:
       BASE_PATH: /Modern-LaTeX-Editor/
+      VITE_ENABLE_REMOTE_COMPILER: 'false'
       VITE_ENABLE_RTEX: 'false'
       VITE_ENABLE_SHARING: 'false'
     outputs:

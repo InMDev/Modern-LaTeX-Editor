@@ -89,7 +89,7 @@ export function bibliographyJourneys(test) {
     await open();
     await expect(dialog.getByText('Emerald Ledger', { exact: false })).toBeVisible();
     await writeFile(info.outputPath('blocked-requests.json'), JSON.stringify(blocked));
-    expect(blocked.filter(url => !url.startsWith('https://fonts.googleapis.com/'))).toEqual([]);
+    expect(blocked).toEqual([]);
   });
 
   test('bibliography import and key conflicts retain existing entries, missing citations can be resolved and deleted', async ({ page, baseURL, context }, info) => {
@@ -125,7 +125,7 @@ export function bibliographyJourneys(test) {
     await expect(button(dialog, 'Add missing entry absent')).toBeVisible();
     await info.attach('missing-citation.png', { body: await page.screenshot(), contentType: 'image/png' });
     await writeFile(info.outputPath('blocked-requests.json'), JSON.stringify(blocked));
-    expect(blocked.filter(url => !url.startsWith('https://fonts.googleapis.com/'))).toEqual([]);
+    expect(blocked).toEqual([]);
   });
   test('bibliography protects a newer tab’s raw database edits during a stale form save', async ({ page, context, baseURL }) => {
     await blockExternalRequests(page, context, baseURL, new URL(baseURL).pathname);

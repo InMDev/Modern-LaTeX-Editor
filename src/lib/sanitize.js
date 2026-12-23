@@ -241,6 +241,51 @@ const sanitizeStyle = (styleText, { allowKatex = false } = {}) => {
 export const isSafeHref = (href) => typeof href === 'string' && SAFE_URL_RE.test(href.trim());
 export const isSafeImgSrc = (src) => typeof src === 'string' && SAFE_IMG_SRC_RE.test(src.trim());
 
+// Addresses on other servers that the reader asked for. They last until the page is closed.
+const allowedImages = new Set();
+
+// The address as the browser would request it, or null when it stays on this server.
+const remoteAddress = (address) => {
+  try {
+    const url = new URL(address, document.baseURI);
+    return /^https?:$/.test(url.protocol) && url.origin !== new URL(document.baseURI).origin ? url : null;
+  } catch {
+    return null;
+  }
+};
+
+export const allowImage = (address) => {
+  const url = remoteAddress(address);
+  if (url) allowedImages.add(url.href);
+};
+
+export const REMOTE_IMAGE = 'span.texure-remote-image[data-texure-image]';
+
+// The image that a placeholder stands for, in an inert document where nothing is requested.
+export const storedImage = (placeholder) => {
+  const template = document.createElement('template');
+  template.innerHTML = placeholder.getAttribute('data-texure-image');
+  return template.content.querySelector('img');
+};
+
+// Only for the content of a template: on the page this would request every image.
+export const restoreStoredImages = (content) => {
+  for (const placeholder of content.querySelectorAll(REMOTE_IMAGE)) placeholder.replaceWith(storedImage(placeholder) ?? '');
+};
+
+// Chromium deletes a span that is not editable as one character, but not a button by itself.
+const imagePlaceholder = (img, host) => {
+  const placeholder = document.createElement('span');
+  placeholder.className = 'texure-remote-image';
+  placeholder.setAttribute('contenteditable', 'false');
+  placeholder.setAttribute('data-texure-image', img.outerHTML);
+  const button = document.createElement('input');
+  button.setAttribute('type', 'button');
+  button.setAttribute('value', `Load image from ${host}`);
+  placeholder.append(button);
+  return placeholder;
+};
+
 const unwrapElement = (el) => {
   const parent = el.parentNode;
   while (el.firstChild) parent.insertBefore(el.firstChild, el);
@@ -251,6 +296,8 @@ export const sanitizeEditorHtml = (html) => {
   if (!html) return '';
   const template = document.createElement('template');
   template.innerHTML = html;
+  // Placeholders are written again below, so pasted markup cannot name one host and load from another.
+  restoreStoredImages(template.content);
 
   const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_ELEMENT);
   const toProcess = [];
@@ -274,6 +321,16 @@ export const sanitizeEditorHtml = (html) => {
       continue;
     }
 
+    // Inside SVG or MathML a textarea holds markup, which would come alive when the result is parsed as HTML.
+    if (tag === 'textarea' && !(el instanceof HTMLTextAreaElement)) {
+      el.remove();
+      continue;
+    }
+
+    const address = tag === 'img' && !el.hasAttribute('data-texure-image-id')
+      ? el.getAttribute('data-texure-image-path') ?? el.getAttribute('src') : null;
+    const remote = address && remoteAddress(address);
+
     // Strip event handlers + unknown attrs.
     const allowedAttrs = TAG_ATTRS[tag] || GLOBAL_ATTRS;
     for (const attr of Array.from(el.attributes)) {
@@ -293,7 +350,7 @@ export const sanitizeEditorHtml = (html) => {
         el.removeAttribute(attr.name);
         continue;
       }
-      if (name === 'src' && !isSafeImgSrc(value)) {
+      if (name === 'src' && !remote && (!isSafeImgSrc(value) || remoteAddress(value))) {
         el.removeAttribute(attr.name);
         continue;
       }
@@ -327,6 +384,11 @@ export const sanitizeEditorHtml = (html) => {
       el.setAttribute('rel', 'noopener noreferrer');
     } else if (tag === 'a') {
       el.removeAttribute('rel');
+    }
+    if (remote) {
+      el.setAttribute('src', address);
+      el.removeAttribute('data-texure-image-path');
+      if (!allowedImages.has(remote.href)) el.replaceWith(imagePlaceholder(el, remote.host));
     }
   }
 

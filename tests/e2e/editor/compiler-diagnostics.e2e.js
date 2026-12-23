@@ -37,13 +37,11 @@ test('a real compile error links to its source after PDF preparation and clears 
 
 test('a box warning jumps to its own paragraph and included-file errors stay unlinked', async ({ page, context, baseURL }) => {
   await blockExternalRequests(page, context, baseURL);
-  await page.addInitScript(() => {
-    localStorage.setItem('texure.compilerMode', 'local');
-    localStorage.setItem('texure.localCompilerUrl', location.origin + '/test-compiler');
-  });
-  // Model a local compiler response; the browser-compiler test above runs pdfLaTeX itself.
-  await page.route('**/test-compiler/compile', route => route.fulfill({
-    json: { status: 'failure', log: './document.tex:2: Overfull \\hbox at lines 2--3\n./chapters/other.tex:17: Missing $ inserted.' },
+  // A worker that answers with a fixed log takes the place of BusyTeX; the test above runs pdfLaTeX itself.
+  const log = './main.tex:2: Overfull \\hbox at lines 2--3\n./chapters/other.tex:17: Missing $ inserted.';
+  await page.route('**/busytex_worker.js', route => route.fulfill({
+    contentType: 'text/javascript',
+    body: `onmessage = ({ data }) => postMessage(data.files ? { pdf: null, exit_code: 1, log: ${JSON.stringify(log)} } : { initialized: {} });`,
   }));
   await page.goto(new URL('?mode=document', baseURL).href);
   const source = page.getByRole('textbox', { name: 'LaTeX source', exact: true });

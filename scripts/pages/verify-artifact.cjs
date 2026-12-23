@@ -21,16 +21,22 @@ if (!indexHtml.includes(expectedPrefix)) {
   fail(`dist/index.html does not reference assets under ${expectedPrefix}. Check BASE_PATH and Vite base.`);
 }
 
+// A policy governs only what comes after it in the page.
+const policy = indexHtml.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
+if (!policy || !policy[1].startsWith('default-src &#39;none&#39;;') || policy.index > indexHtml.search(/<(script|link|style)\b/)) {
+  fail('dist/index.html does not start with the content security policy from scripts/csp.js.');
+}
+
 const notFoundHtml = fs.readFileSync(notFoundPath, 'utf8');
 if (notFoundHtml !== indexHtml) {
   fail('dist/404.html is not identical to dist/index.html (expected SPA fallback).');
 }
 
-for (const name of ['THIRD-PARTY-COMPILER.txt', 'BUSYTEX-LICENSE.txt']) {
+for (const name of ['THIRD-PARTY-COMPILER.txt', 'BUSYTEX-LICENSE.txt', 'SOURCE-FONTS-LICENSE.txt']) {
   const source = path.join(repoRoot, 'public', name);
   const built = path.join(distDir, name);
-  if (!fs.existsSync(source) || !fs.existsSync(built)) fail(`Missing compiler notice or license: ${name}`);
-  if (!fs.readFileSync(source).equals(fs.readFileSync(built))) fail(`Stale compiler notice or license: ${name}`);
+  if (!fs.existsSync(source) || !fs.existsSync(built)) fail(`Missing third-party notice or license: ${name}`);
+  if (!fs.readFileSync(source).equals(fs.readFileSync(built))) fail(`Stale third-party notice or license: ${name}`);
 }
 
 const compilerDir = path.join(distDir, 'browser-compiler', 'busytex');

@@ -9,7 +9,7 @@ const compilerPath = `${basePath}browser-compiler/busytex/`;
 const distCompilerDir = path.resolve('dist', 'browser-compiler', 'busytex');
 const compileTimeout = 8 * 60 * 1000;
 
-const compilerServerPattern = /\/api\/(latexonline|rtex)\b|latexonline\.cc|rtex\.probably\.rocks|localhost:5001|127\.0\.0\.1:5001/i;
+const compilerServerPattern = /\/api\/(latexonline|rtex)\b|latexonline\.cc|rtex\.probably\.rocks/i;
 
 const brokenMacro = 'texureBrokenMacro';
 const brokenSource = String.raw`\documentclass{article}
@@ -88,8 +88,8 @@ test('Pages migrates an existing remote setting without downloading the compiler
   await page.goto(new URL('?mode=document', baseURL).href);
   await page.getByRole('button', { name: 'File menu' }).click();
   await page.getByRole('menuitem', { name: /^Settings/ }).click();
-  await expect(page.getByLabel('In-Browser WASM (Experimental)')).toBeChecked();
-  await expect(page.getByText('Remote Server (latexonline.cc / RTEX)')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Compilation Engine' })).toContainText('In-Browser WASM (Experimental)');
+  await expect(page.getByRole('radio')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('texure.compilerMode'))).toBe('wasm');
   expect(log.compilerServer).toEqual([]);
   expect(log.sameOrigin.filter((pathname) => pathname.startsWith(compilerPath))).toEqual([]);
@@ -164,7 +164,7 @@ test('built Pages artifact compiles and exports with the in-browser BusyTeX comp
     expect(response?.status()).toBe(200);
     expect(new URL(page.url()).pathname).toBe(basePath);
     expect(await response.text()).toContain(`${basePath}assets/`);
-    await expect(page).toHaveTitle('Modern LaTex');
+    await expect(page).toHaveTitle('Texure');
     await expect(fileMenu).toBeVisible();
     await expect(source).toHaveValue(/Rich Text and Math Demo/);
     expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(false);

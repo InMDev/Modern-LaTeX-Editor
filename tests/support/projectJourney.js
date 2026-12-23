@@ -122,5 +122,5 @@ export async function runProjectJourney({ page, context, baseURL }, info) {
   expect(Object.keys(contents).sort()).toEqual(Object.keys(entries).sort());
   expect(await readStoredWorkspace(page, baseURL)).toEqual(single);
   await writeFile(info.outputPath('blocked-requests.json'), JSON.stringify(blocked, null, 2));
-  expect(blocked.filter(url => !url.startsWith('https://fonts.googleapis.com/css2?'))).toEqual([]);
+  expect(blocked).toEqual([]);
 }

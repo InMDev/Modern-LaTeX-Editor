@@ -37,7 +37,7 @@ test.use({ viewport: { width: 1920, height: 900 } });
 test.beforeEach(async ({ page, context, baseURL }) => {
   blockedRequests.set(page, await blockExternalRequests(page, context, baseURL));
   await page.goto(new URL('?mode=document', baseURL).href);
-  await expect(page).toHaveTitle('Modern LaTex');
+  await expect(page).toHaveTitle('Texure');
   await expect(button(page, 'File menu')).toBeVisible();
   await expect(button(page, 'Split')).toBeVisible();
   await expect(source(page)).toHaveValue(/Rich Text and Math Demo/);
@@ -249,7 +249,7 @@ test('plain and bold-nested links with percent and anchors survive a visual edit
   const uris = [...pdf.text.matchAll(/\/URI\s*\(((?:\\.|[^\\)])*)\)/g)].map((m) => m[1]);
   expect(uris).toEqual(expect.arrayContaining([plain, nested]));
   expect(uris.some((u) => u.includes('\\'))).toBe(false);
-  expect(blockedRequests.get(page).filter((url) => /\/api\/|localhost:5001|latexonline\.cc|rtex\.probably\.rocks/i.test(url))).toEqual([]);
+  expect(blockedRequests.get(page).filter((url) => /\/api\/|latexonline\.cc|rtex\.probably\.rocks/i.test(url))).toEqual([]);
 });
 
 test('a link URL with a backslash is percent-encoded so the link survives a rebuild', async ({ page }) => {

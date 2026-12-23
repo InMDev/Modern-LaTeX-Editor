@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { documentOutline } from '../../lib/customLatex';
 import { visualShortcut } from '../../lib/visualShortcuts';
+import { editOf } from './fileHistory';
 import { highlightLatex } from './highlightLatex';
 import { relatedLinks } from './outlineNavigation';
 import { sourceOffsets } from './sourceOffsets';
@@ -8,6 +9,10 @@ import { useSourceSearch } from './useSourceSearch';
 import SourceNavigator from './SourceNavigator';
 import SourceLinkMenu from './SourceLinkMenu';
 import './sourceEditor.css';
+
+// A box with more text than this waits for a pause, or for another use, before it takes in what is typed on the page.
+const LONG = 20_000;
+const PAUSE_MS = 300;
 
 function paintMatches(tokens, matches, active, offsets) {
   if (!matches.length) return tokens.map(({ type, text }, index) => type === 'text' ? text :
@@ -86,6 +91,7 @@ export default function LatexSourceEditor({ value, onChange, onHistory, toolsOpe
   const inputRef = externalRef || localRef;
   const highlightRef = useRef(null);
   const pendingValue = useRef(null);
+  const drawnBox = useRef(null);
   const navigationScroll = useRef(null);
   const [query, setQuery] = useState('');
   const [regex, setRegex] = useState(false);
@@ -102,6 +108,32 @@ export default function LatexSourceEditor({ value, onChange, onHistory, toolsOpe
   const next = activeStart === null ? -1 : matches.findIndex(match => match.start >= activeStart);
   const active = activeStart !== null && next < 0 && matches.length ? 0 : next;
   const painted = useMemo(() => paintMatches(tokens, matches, active, offsets), [tokens, matches, active, offsets]);
+
+  // Writes text that did not come from this box into it and keeps the caret at its place. Chromium rebuilds every line
+  // for this, and more slowly each time until it has collected the old ones, so not every key on the page of a long file
+  // can do it. The highlight always shows the current text, and the box catches up as soon as something else is used.
+  function settle() {
+    const input = inputRef.current;
+    const before = input.value;
+    if (before === displayValue) return;
+    const { selectionStart, selectionEnd, selectionDirection } = input;
+    const { start, removed, inserted } = editOf(before, displayValue);
+    const end = start + removed.length;
+    const place = (at, inside) => at <= start ? at : at >= end ? at + inserted.length - removed.length : inside;
+    input.value = displayValue;
+    input.setSelectionRange(place(selectionStart, start), place(selectionEnd, start + inserted.length), selectionDirection);
+  }
+  useLayoutEffect(() => {
+    drawnBox.current = inputRef.current;
+    if (displayValue.length < LONG || !document.activeElement?.closest('[contenteditable="true"]')) return settle();
+    const timer = setTimeout(settle, PAUSE_MS);
+    const uses = ['pointerdown', 'focusin'];
+    uses.forEach(use => window.addEventListener(use, settle, true));
+    return () => {
+      clearTimeout(timer);
+      uses.forEach(use => window.removeEventListener(use, settle, true));
+    };
+  }, [displayValue]);
 
   useLayoutEffect(() => {
     const registry = globalThis.CSS?.highlights;
@@ -163,6 +195,7 @@ export default function LatexSourceEditor({ value, onChange, onHistory, toolsOpe
   function selectSource(start, end) {
     const input = inputRef.current;
     const mirror = highlightRef.current;
+    settle();
     input.focus({ preventScroll: true });
     input.setSelectionRange(offsets.toDisplay(start), offsets.toDisplay(end));
     syncScroll();
@@ -178,7 +211,9 @@ export default function LatexSourceEditor({ value, onChange, onHistory, toolsOpe
 
   useLayoutEffect(syncScroll, [value]);
   useLayoutEffect(() => {
-    if (toolsOpen) setPosition(offsets.toSource(inputRef.current.selectionStart));
+    if (!toolsOpen) return;
+    settle();
+    setPosition(offsets.toSource(inputRef.current.selectionStart));
   }, [toolsOpen]);
   useLayoutEffect(() => {
     if (!selectionRequest) return;
@@ -234,7 +269,7 @@ export default function LatexSourceEditor({ value, onChange, onHistory, toolsOpe
           {painted}
           {displayValue.endsWith('\n') ? '\u200b' : null}
         </pre>
-        <textarea ref={inputRef} className="source-editor__input" aria-label="LaTeX source" value={displayValue} spellCheck="false"
+        <textarea ref={inputRef} className="source-editor__input" aria-label="LaTeX source" value={drawnBox.current?.value ?? displayValue} spellCheck="false"
           onChange={event => {
             const typed = allCrlf ? event.target.value.replace(/\n/g, '\r\n') : event.target.value;
             const caret = event.target.selectionStart;

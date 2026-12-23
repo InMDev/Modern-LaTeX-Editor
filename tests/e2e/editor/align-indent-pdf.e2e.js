@@ -58,7 +58,7 @@ test.use({ viewport: { width: 1920, height: 900 } });
 test.beforeEach(async ({ page, context, baseURL }) => {
   blockedRequests.set(page, await blockExternalRequests(page, context, baseURL));
   await page.goto(new URL('?mode=document', baseURL).href);
-  await expect(page).toHaveTitle('Modern LaTex');
+  await expect(page).toHaveTitle('Texure');
   await expect(editor(page)).toBeVisible();
 });
 test.afterEach(async ({ page }, testInfo) => {
@@ -228,7 +228,7 @@ test('aligned indents from Tab keep their alignment and real indent in the expor
   expect(Math.min(...rightControl.map((l) => l.x)) - margin).toBeLessThan(17.5);
   for (const line of rightIndent) expect(line.x - margin).toBeGreaterThan(17.5);
   expect(Math.min(...rightIndent.map((l) => l.x)) - margin).toBeLessThan(18 + 17.5);
-  expect(blockedRequests.get(page).filter((url) => /\/api\/|localhost:5001|latexonline\.cc|rtex\.probably\.rocks/i.test(url))).toEqual([]);
+  expect(blockedRequests.get(page).filter((url) => /\/api\/|latexonline\.cc|rtex\.probably\.rocks/i.test(url))).toEqual([]);
 });
 
 test('nested and multi-paragraph aligned indents stay relative in the PDF after a visual edit', async ({ page }, testInfo) => {
