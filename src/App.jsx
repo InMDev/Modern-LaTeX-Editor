@@ -81,6 +81,9 @@ const describeBrowserProgress = (p) => {
 const ENABLE_PDF_VIEW = false;
 const SHOW_STATUS_BUTTON = false;
 const DRAG_TYPE = 'application/x-texure-visual';
+// A page is never without a line, because the caret needs one: with columns and nothing in them, Firefox draws it at the
+// top edge of the paper.
+const EMPTY_PAGE = '<p><br></p>';
 const LITERAL_TEXT_FIELDS = '.texure-codeblock textarea, .texure-table textarea';
 
 export default function LiveLatexEditor() {
@@ -230,7 +233,8 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
 
   const showPage = (root, source) => {
     if (!root) return;
-    drawing.current = drawPage(root, latexToBlocks(source), drawing.current, numberFootnotes);
+    const blocks = latexToBlocks(source);
+    drawing.current = drawPage(root, blocks.some(html => html.trim()) ? blocks : [EMPTY_PAGE], drawing.current, numberFootnotes);
     if (drawing.current.changed) setPageDraws(draws => draws + 1);
   };
 
@@ -777,6 +781,10 @@ export function Editor({ latexCode, setLatexCode, docName, setDocName, documents
   // Sync: Visual -> LaTeX
   const handleVisualInput = (e, gesture) => {
     if (!visualEditorRef.current) return;
+    if (!visualEditorRef.current.firstChild) {
+      visualEditorRef.current.innerHTML = EMPTY_PAGE;
+      if (isSelectionInsideVisualEditor()) window.getSelection().collapse(visualEditorRef.current.firstChild, 0);
+    }
     cleanupEmptyInlineCode();
     numberFootnotes(visualEditorRef.current);
     syncVisualFormatting();
