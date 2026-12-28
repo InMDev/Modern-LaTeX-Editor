@@ -19,7 +19,7 @@
     "preview:pages": "node scripts/pages/preview.cjs"
   },
   "dependencies": {
-    "@fontsource/source-code-pro": "5.3.2",
+    "@fontsource/source-code-pro": "6.0.0",
     "@fontsource/source-serif-pro": "5.3.1",
     "katex": "0.18.4",
     "lucide-react": "^0.453.0",
