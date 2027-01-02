@@ -55,7 +55,7 @@ jobs:
       - *install
       - &compiler
         name: Cache pinned browser compiler assets
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: public/browser-compiler/
           key: busytex-assets-v1.4.1-4f63731fe4ec9238d877846074ab424350add6f6e956944def389e6752d2c78b
